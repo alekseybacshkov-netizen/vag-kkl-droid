@@ -298,93 +298,150 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-            private suspend fun performSafe5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
+                private suspend fun performSafe5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
+        val methods = listOf(
+            "M1: 2400-baud continuous 5-baud",
+            "M2: Hardware Break 5-baud",
+            "M3: KWP2000 Fast Init (DTR=1, RTS=0)",
+            "M4: KWP2000 Fast Init (DTR=1, RTS=1)"
+        )
+
+        for (method in methods) {
+            log("Trying $method...")
+            val res = when {
+                method.startsWith("M1") -> try5BaudContinuous2400(port, address)
+                method.startsWith("M2") -> try5BaudHardwareBreak(port, address)
+                method.startsWith("M3") -> tryFastInit(port, address, dtr = true, rts = false)
+                else -> tryFastInit(port, address, dtr = true, rts = true)
+            }
+            if (res.contains(0x55.toByte())) {
+                log("SUCCESS with $method!")
+                return res
+            }
+            delay(350)
+        }
+        return byteArrayOf()
+    }
+
+    private suspend fun try5BaudContinuous2400(port: UsbSerialPort, address: Int): ByteArray {
         try {
             port.dtr = true
             port.rts = false
         } catch (_: Exception) {}
 
-        // 1. K-line idle HIGH for 300ms
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         delay(300)
         port.read(ByteArray(256), 10)
 
-        // 2. Build exact 240-byte stream at 1200 baud (24 bytes = 200ms per bit, 10 bits = 2000ms total)
-        port.setParameters(1200, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        val stream = ByteArray(240)
-        var pos = 0
+        // At 2400 baud, 1 byte = 4.16ms. Feeding 3 bytes of 0x00 every 10ms holds K-Line solidly LOW.
+        port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        val bits = IntArray(10)
+        bits.set(0, 0)
+        for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
+        bits.set(9, 1)
 
-        // Start bit = 0 (24 bytes of 0x00)
-        for (k in 0 until 24) stream.set(pos++, 0x00)
-
-        // 8 data bits LSB first
-        for (bitIdx in 0..7) {
-            val bitVal = (address shr bitIdx) and 1
-            val fillByte: Byte = if (bitVal == 0) 0x00 else 0xFF.toByte()
-            for (k in 0 until 24) stream.set(pos++, fillByte)
+        val chunk = byteArrayOf(0x00, 0x00, 0x00)
+        for (bitIdx in 0..9) {
+            val tEnd = System.currentTimeMillis() + 200
+            if (bits.get(bitIdx) == 0) {
+                while (System.currentTimeMillis() < tEnd) {
+                    port.write(chunk, 30)
+                    delay(10)
+                }
+            } else {
+                delay(200)
+            }
         }
 
-        // Stop bit = 1 (24 bytes of 0xFF)
-        for (k in 0 until 24) stream.set(pos++, 0xFF.toByte())
-
-        // Write entire 2-second 5-baud waveform in one shot and wait until TX finishes!
-        port.write(stream, 2500)
-        delay(2010)
-
-        // 3. Switch to 10400 baud right on the stop bit to catch 0x55 KW1 KW2
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        return waitForSync55(port, 700)
+    }
 
+    private suspend fun try5BaudHardwareBreak(port: UsbSerialPort, address: Int): ByteArray {
+        return try {
+            port.dtr = true
+            port.rts = true
+            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            delay(300)
+            port.read(ByteArray(256), 10)
+
+            val bits = IntArray(10)
+            bits.set(0, 0)
+            for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
+            bits.set(9, 1)
+
+            for (bitIdx in 0..9) {
+                val isLow = (bits.get(bitIdx) == 0)
+                port.setBreak(isLow)
+                delay(200)
+            }
+            port.setBreak(false)
+            waitForSync55(port, 700)
+        } catch (e: Exception) {
+            try { port.setBreak(false) } catch (_: Exception) {}
+            log("M2 skip: ${e.javaClass.simpleName}")
+            byteArrayOf()
+        }
+    }
+
+    private suspend fun tryFastInit(port: UsbSerialPort, address: Int, dtr: Boolean, rts: Boolean): ByteArray {
+        if (address != 0x01) return byteArrayOf()
+        try {
+            port.dtr = dtr
+            port.rts = rts
+        } catch (_: Exception) {}
+
+        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        delay(300)
+        port.read(ByteArray(256), 10)
+
+        // 25ms LOW at 2400 baud (6 bytes of 0x00 = 25.0ms)
+        port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        port.write(ByteArray(6) { 0x00 }, 50)
+        delay(25)
+
+        // 25ms HIGH at 10400 baud
+        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        delay(25)
+        port.read(ByteArray(128), 5)
+
+        val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
+        port.write(fastStart, 100)
+        delay(60)
+
+        val fastBuf = ByteArray(64)
+        val fastTotal = mutableListOf<Byte>()
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 400) {
+            val r = try { port.read(fastBuf, 40) } catch (_: Exception) { 0 }
+            if (r > 0) {
+                for (i in 0 until r) fastTotal.add(fastBuf[i])
+            } else if (fastTotal.size > fastStart.size) break
+        }
+        log("FastInit RX: ${fastTotal.toByteArray().toHex()}")
+        return if (fastTotal.contains(0xC1.toByte())) {
+            byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte())
+        } else {
+            byteArrayOf()
+        }
+    }
+
+    private suspend fun waitForSync55(port: UsbSerialPort, timeoutMs: Int): ByteArray {
         val collected = mutableListOf<Byte>()
         val buf = ByteArray(64)
         val start = System.currentTimeMillis()
-        while (System.currentTimeMillis() - start < 700) {
-            val n = try { port.read(buf, 40) } catch (_: Exception) { 0 }
+        while (System.currentTimeMillis() - start < timeoutMs) {
+            val n = try { port.read(buf, 30) } catch (_: Exception) { 0 }
             if (n > 0) {
                 for (i in 0 until n) collected.add(buf[i])
                 val idx55 = collected.indexOf(0x55.toByte())
                 if (idx55 != -1 && collected.size >= idx55 + 3) break
             }
         }
-
-        // 4. Fallback for 1.8T AWM (0x01): KWP2000 Fast Init (25ms LOW + 25ms HIGH + 0x81)
-        if (address == 0x01 && !collected.contains(0x55.toByte())) {
-            log("Trying KWP2000 Fast Init...")
-            delay(100)
-            port.read(ByteArray(256), 10)
-
-            // 3 bytes of 0x00 at 1200 baud = 25.0ms continuous LOW
-            port.setParameters(1200, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            port.write(byteArrayOf(0x00, 0x00, 0x00), 100)
-            delay(26) // wait for 25ms LOW to finish transmitting
-
-            // Switch to 10400 baud and wait 25ms HIGH (tWuP = 50ms total)
-            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            delay(24)
-            port.read(ByteArray(128), 5)
-
-            val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
-            port.write(fastStart, 100)
-            delay(50)
-
-            val fastBuf = ByteArray(64)
-            val fastTotal = mutableListOf<Byte>()
-            val t0 = System.currentTimeMillis()
-            while (System.currentTimeMillis() - t0 < 400) {
-                val r = try { port.read(fastBuf, 40) } catch (_: Exception) { 0 }
-                if (r > 0) {
-                    for (i in 0 until r) fastTotal.add(fastBuf[i])
-                } else if (fastTotal.size > fastStart.size) break
-            }
-            log("FastInit RX: ${fastTotal.toByteArray().toHex()}")
-            if (fastTotal.contains(0xC1.toByte())) {
-                return byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte())
-            }
-        }
-
-        return collected.toByteArray()
+        val arr = collected.toByteArray()
+        if (arr.isNotEmpty()) log("Probe RX: ${arr.toHex()}")
+        return arr
     }
-
-
     // ==================== KWP2000 (1.8T AWM Engine) ====================
 
     private suspend fun initKwp2000Session(port: UsbSerialPort, address: Int) {
