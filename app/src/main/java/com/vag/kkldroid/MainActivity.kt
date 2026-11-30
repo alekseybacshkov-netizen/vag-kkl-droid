@@ -628,15 +628,115 @@ class MainActivity : AppCompatActivity() {
             bits.set(0, 0)
             for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
             bits.set(9, 1)
+    private suspend fun performFastOr5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
+        val methods = if (address == 0x01) {
+            listOf("M3: FastInit", "M2A: Break (RTS=0)", "M2B: Break (RTS=1)", "M1: 50Baud-UART")
+        } else {
+            listOf("M2A: Break (RTS=0)", "M2B: Break (RTS=1)", "M1: 50Baud-UART", "M4: 2400Continuous")
+        }
+        for (m in methods) {
+            log("Пробуждение: $m...")
+            val res = when {
+                m.startsWith("M3") -> tryFastInit(port, address)
+                m.startsWith("M2A") -> try5BaudHardwareBreak(port, address, rtsState = false)
+                m.startsWith("M2B") -> try5BaudHardwareBreak(port, address, rtsState = true)
+                m.startsWith("M1") -> try5BaudUart50Baud(port, address)
+                else -> try5BaudContinuous2400(port, address)
+            }
+            if (res.contains(0x55.toByte())) return res
+            delay(350)
+        }
+        return byteArrayOf()
+    }
+
+    private suspend fun tryFastInit(port: UsbSerialPort, address: Int): ByteArray {
+        if (address != 0x01) return byteArrayOf()
+        try {
+            port.dtr = true
+            port.rts = false
+        } catch (_: Exception) {}
+        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        delay(300)
+        port.read(ByteArray(256), 10)
+
+        port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        port.write(ByteArray(6) { 0x00 }, 50)
+        delay(25)
+        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        delay(25)
+        port.read(ByteArray(128), 5)
+
+        val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
+        port.write(fastStart, 100)
+        delay(60)
+
+        val buf = ByteArray(64)
+        val total = mutableListOf<Byte>()
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 400) {
+            val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
+            if (r > 0) {
+                for (i in 0 until r) total.add(buf[i])
+            } else if (total.size > fastStart.size) {
+                break
+            }
+        }
+        return if (total.contains(0xC1.toByte())) byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte()) else byteArrayOf()
+    }
+
+    private suspend fun try5BaudHardwareBreak(port: UsbSerialPort, address: Int, rtsState: Boolean): ByteArray {
+        return try {
+            port.dtr = true
+            port.rts = rtsState
+            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            port.setBreak(false)
+            delay(350)
+            port.read(ByteArray(256), 10)
+
+            val bits = IntArray(10)
+            bits.set(0, 0)
+            for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
+            bits.set(9, 1)
 
             for (b in 0..9) {
                 port.setBreak(bits.get(b) == 0)
                 delay(200)
             }
             port.setBreak(false)
-            waitForSync55(port, 700)
-        } catch (_: Exception) {
+            waitForSync55(port, 800)
+        } catch (e: Exception) {
             try { port.setBreak(false) } catch (_: Exception) {}
+            log("Break err: ${e.message}")
+            byteArrayOf()
+        }
+    }
+
+    private suspend fun try5BaudUart50Baud(port: UsbSerialPort, address: Int): ByteArray {
+        return try {
+            port.dtr = true
+            port.rts = false
+            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            delay(350)
+            port.read(ByteArray(256), 10)
+
+            port.setParameters(50, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            val bits = IntArray(10)
+            bits.set(0, 0)
+            for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
+            bits.set(9, 1)
+
+            for (b in 0..9) {
+                val tStart = System.currentTimeMillis()
+                if (bits.get(b) == 0) {
+                    port.write(byteArrayOf(0x00), 180)
+                }
+                val elapsed = System.currentTimeMillis() - tStart
+                if (elapsed < 200) delay(200 - elapsed)
+            }
+            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            waitForSync55(port, 800)
+        } catch (e: Exception) {
+            log("50Baud err: ${e.message}")
             byteArrayOf()
         }
     }
@@ -668,7 +768,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        return waitForSync55(port, 700)
+        return waitForSync55(port, 800)
     }
 
     private suspend fun waitForSync55(port: UsbSerialPort, timeoutMs: Int): ByteArray {
@@ -683,7 +783,9 @@ class MainActivity : AppCompatActivity() {
                 if (idx55 != -1 && collected.size >= idx55 + 3) break
             }
         }
-        return collected.toByteArray()
+        val arr = collected.toByteArray()
+        if (arr.isNotEmpty()) log("Probe RX: ${arr.toHex()}")
+        return arr
     }
 
     private suspend fun initKwp2000Session(port: UsbSerialPort) {
