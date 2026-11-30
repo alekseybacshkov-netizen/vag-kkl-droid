@@ -468,11 +468,15 @@ class MainActivity : AppCompatActivity() {
             val driver = drivers.first()
             if (!manager.hasPermission(driver.device)) {
                 val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+                val permIntent = Intent(ACTION_USB_PERMISSION).apply {
+                    setPackage(packageName)
+                }
                 manager.requestPermission(
                     driver.device,
-                    PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_PERMISSION), flags)
+                    PendingIntent.getBroadcast(this, 0, permIntent, flags)
                 )
             } else {
+
                 connectUsbAndEcu()
             }
         } catch (e: Exception) {
