@@ -303,7 +303,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-                private suspend fun performSafe5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
+    private suspend fun performSafe5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
         val methods = listOf(
             "M1: 2400-baud continuous 5-baud",
             "M2: Hardware Break 5-baud",
@@ -327,7 +327,6 @@ class MainActivity : AppCompatActivity() {
         }
         return byteArrayOf()
     }
-
     private suspend fun try5BaudContinuous2400(port: UsbSerialPort, address: Int): ByteArray {
         try {
             port.dtr = true
