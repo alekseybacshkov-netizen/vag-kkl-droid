@@ -418,8 +418,7 @@ class MainActivity : AppCompatActivity() {
         btnMinus.setOnClickListener { stepGroup(-1) }
         btnPlus.setOnClickListener { stepGroup(1) }
     }
-
-    private fun selectTab(idx: Int) {
+        private fun selectTab(idx: Int) {
         pageDtc.visibility = if (idx == 0) View.VISIBLE else View.GONE
         pageLive.visibility = if (idx == 1) View.VISIBLE else View.GONE
         pageLog.visibility = if (idx == 2) View.VISIBLE else View.GONE
@@ -445,7 +444,8 @@ class MainActivity : AppCompatActivity() {
             toggleGroupPolling()
         }
     }
-        private fun updateConnectionUi(connected: Boolean, statusText: String, ecuText: String) {
+
+    private fun updateConnectionUi(connected: Boolean, statusText: String, ecuText: String) {
         scope.launch(Dispatchers.Main) {
             tvStatus.text = statusText
             tvStatus.setTextColor(Color.parseColor(if (connected) "#3FB950" else "#FF7B72"))
@@ -545,8 +545,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
-    private suspend fun performFastOr5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
+        private suspend fun performFastOr5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
         val methods = if (address == 0x01) {
             listOf("M3: FastInit", "M2: Break5Baud")
         } else {
@@ -567,7 +566,10 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun tryFastInit(port: UsbSerialPort, address: Int): ByteArray {
         if (address != 0x01) return byteArrayOf()
-        try { port.dtr = true; port.rts = false } catch (_: Exception) {}
+        try {
+            port.dtr = true
+            port.rts = false
+        } catch (_: Exception) {}
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         delay(300)
         port.read(ByteArray(256), 10)
@@ -590,7 +592,9 @@ class MainActivity : AppCompatActivity() {
             val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
             if (r > 0) {
                 for (i in 0 until r) total.add(buf[i])
-            } else if (total.size > fastStart.size) break
+            } else if (total.size > fastStart.size) {
+                break
+            }
         }
         return if (total.contains(0xC1.toByte())) byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte()) else byteArrayOf()
     }
@@ -621,7 +625,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun try5BaudContinuous2400(port: UsbSerialPort, address: Int): ByteArray {
-        try { port.dtr = true; port.rts = false } catch (_: Exception) {}
+        try {
+            port.dtr = true
+            port.rts = false
+        } catch (_: Exception) {}
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         delay(300)
         port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
@@ -639,7 +646,9 @@ class MainActivity : AppCompatActivity() {
                     port.write(chunk, 30)
                     delay(10)
                 }
-            } else delay(200)
+            } else {
+                delay(200)
+            }
         }
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         return waitForSync55(port, 700)
@@ -671,7 +680,9 @@ class MainActivity : AppCompatActivity() {
         val idx5A = idResp.indexOf(0x5A.toByte())
         val ascii = if (idx5A != -1 && idResp.size > idx5A + 2) {
             extractPrintableAscii(idResp.sliceArray((idx5A + 2) until idResp.size))
-        } else extractPrintableAscii(idResp)
+        } else {
+            extractPrintableAscii(idResp)
+        }
 
         val ecuTitle = ascii.ifEmpty { "1.8T AWM (KWP2000)" }
         updateConnectionUi(true, "Связь: KWP2000 Активна", "ЭБУ: $ecuTitle")
@@ -690,7 +701,34 @@ class MainActivity : AppCompatActivity() {
     private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
         val port = usbPort ?: return byteArrayOf()
         while (!isBusy.compareAndSet(false, true)) delay(10)
-            private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
+        return try {
+            val hdr = byteArrayOf((0x80 or payload.size).toByte(), 0x10, 0xF1.toByte()) + payload
+            val cs = (hdr.sumOf { it.toInt() and 0xFF } and 0xFF).toByte()
+            val packet = hdr + cs
+
+            port.read(ByteArray(128), 5)
+            port.write(packet, 150)
+            delay(35)
+
+            val buf = ByteArray(256)
+            val total = mutableListOf<Byte>()
+            val start = System.currentTimeMillis()
+            while (System.currentTimeMillis() - start < 400) {
+                val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
+                if (r > 0) {
+                    for (i in 0 until r) total.add(buf[i])
+                } else if (total.size > packet.size + 3) {
+                    break
+                }
+            }
+            stripEcho(packet, total.toByteArray())
+        } catch (_: Exception) {
+            byteArrayOf()
+        } finally {
+            isBusy.set(false)
+        }
+    }
+        private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
         activeProtocol = "KWP1281"
         isConnectedToEcu = true
         kwp1281Seq = 0x01
@@ -724,6 +762,10 @@ class MainActivity : AppCompatActivity() {
                             isBusy.set(false)
                         }
                     }
+                }
+            }
+        }
+    }
 
     private suspend fun sendKwp1281Block(port: UsbSerialPort, title: Int, data: ByteArray): Boolean {
         return try {
@@ -905,7 +947,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun formatObdPCode(hi: Int, lo: Int): String {
-        val prefix = when ((hi shr 6) and 0x03) { 0 -> "P"; 1 -> "C"; 2 -> "B"; else -> "U" }
+        val prefix = when ((hi shr 6) and 0x03) {
+            0 -> "P"
+            1 -> "C"
+            2 -> "B"
+            else -> "U"
+        }
         return String.format(Locale.US, "%s%d%X%X%X", prefix, (hi shr 4) and 0x03, hi and 0x0F, (lo shr 4) and 0x0F, lo and 0x0F)
     }
 
@@ -963,8 +1010,7 @@ class MainActivity : AppCompatActivity() {
         cb.setPrimaryClip(ClipData.newPlainText("VAG DTC", lastDtcReport))
         Toast.makeText(this, "Ошибки скопированы", Toast.LENGTH_SHORT).show()
     }
-
-    private fun toggleGroupPolling() {
+        private fun toggleGroupPolling() {
         if (pollingJob?.isActive == true) {
             pollingJob?.cancel()
             btnPollToggle.text = "СТАРТ ОПРОСА"
@@ -991,7 +1037,9 @@ class MainActivity : AppCompatActivity() {
                         try {
                             sendKwp1281Block(port, 0x29, byteArrayOf(g.toByte()))
                             val block = readKwp1281Block(port)
-                            if (block != null && block.first == 0xE7) parseVagTriplets(block.second)
+                            if (block != null && block.first == 0xE7) {
+                                parseVagTriplets(block.second)
+                            }
                         } finally {
                             isBusy.set(false)
                         }
