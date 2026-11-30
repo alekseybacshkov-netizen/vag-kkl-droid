@@ -41,36 +41,41 @@ class MainActivity : AppCompatActivity() {
     private lateinit var etGroup: EditText
     private lateinit var tvCells: List<TextView>
 
-    private val vagDtcDict = mapOf(
+        private val vagDtcDict = mapOf(
+        "P0010" to "Regulyator faz (N205): sboy cepi",
+        "P0011" to "Regulyator faz: sdvig v storonu rannego",
+        "P0012" to "Regulyator faz: sdvig v storonu pozdnego",
+        "P0030" to "Podogrev lyambda-zonda 1 (B1 S1): sboy cepi",
+        "P0036" to "Podogrev lyambda-zonda 2 (B1 S2): sboy cepi",
+        "P0102" to "DMRV (G70): nizkiy uroven signala",
+        "P0103" to "DMRV (G70): vysokiy uroven signala",
+        "P0118" to "Datchik temperatury OZH (G62): vysokiy signal",
+        "P0130" to "Lyambda-zond 1: sboy elektricheskoy cepi",
+        "P0171" to "Smes slishkom bednaya (B1)",
+        "P0172" to "Smes slishkom bogataya (B1)",
+        "P0300" to "Obnaruzheny mnozhestvennye propuski vosplameneniya",
+        "P0301" to "Propuski vosplameneniya: cilindr 1",
+        "P0302" to "Propuski vosplameneniya: cilindr 2",
+        "P0303" to "Propuski vosplameneniya: cilindr 3",
+        "P0304" to "Propuski vosplameneniya: cilindr 4",
+        "P0321" to "DPKV (G28): nedostoverny signal",
+        "P0341" to "DPRV (G40): nedostoverny signal",
+        "P0411" to "Sistema vtorichnogo vozduha: nepravilny potok",
+        "P0418" to "Sistema vtorichnogo vozduha: sboy cepi rele (J299)",
+        "P0441" to "Sistema ventilyacii baka EVAP: neverny potok",
+        "P1127" to "Pereobogashenie smesi pod nagruzkoy",
+        "P1128" to "Pereobednenie smesi pod nagruzkoy",
+        "P1297" to "Padenie davleniya mezhdu turbinoy i drosselem",
+        "P1557" to "Regulyator nadduva: vyhod za verhniy predel (Pereduv)",
+        "P1570" to "Blokirovka bloka upravleniya dvigatelem (Immo)",
+        "P1602" to "Nizkoe napryazhenie na klemme 30",
         "00515" to "G40 - Datchik Holla (DPRV)",
         "00525" to "G39 - Lyambda-zond",
         "00532" to "Napryazhenie pitaniya B+",
-        "00561" to "Adaptaciya smesi",
         "00588" to "N95 - Piropatron podushki voditelya",
-        "00771" to "G - Datchik urovnya topliva",
         "01176" to "Klyuch: slishkom slabyy signal (Immo)",
-        "01314" to "Blok upravleniya dvigatelem: net svyazi",
-        "16486" to "P0102 - DMRV (G70): nizkiy signal",
-        "16487" to "P0103 - DMRV (G70): vysokiy signal",
-        "16514" to "P0130 - Lambda 1: sboy cepi",
-        "16555" to "P0171 - Bednaya smes",
-        "16556" to "P0172 - Bogataya smes",
-        "16684" to "P0300 - Propuski vosplameneniya",
-        "16685" to "P0301 - Propuski cil. 1",
-        "16686" to "P0302 - Propuski cil. 2",
-        "16687" to "P0303 - Propuski cil. 3",
-        "16688" to "P0304 - Propuski cil. 4",
-        "16705" to "P0321 - DPKV (G28): nedostoverny signal",
-        "16725" to "P0341 - DPRV (G40): nedostoverny signal",
-        "16825" to "P0441 - Ventilyaciya baka EVAP",
-        "17535" to "P1127 - Pereobogashenie smesi",
-        "17536" to "P1128 - Pereobednenie smesi",
-        "17705" to "P1297 - Padenie davleniya turbina-drossel",
-        "17965" to "P1557 - Pereduv turbiny",
-        "17978" to "P1570 - Blokirovka EBU (Immo)",
-        "18010" to "P1602 - Nizkoe napryazhenie kl. 30"
+        "01314" to "Blok upravleniya dvigatelem: net svyazi"
     )
-
     private val modules = listOf(
         Pair("01 - Engine (1.8T AWM KWP2000)", 0x01),
         Pair("02 - AT Transmission (KWP1281)", 0x02),
@@ -627,7 +632,7 @@ class MainActivity : AppCompatActivity() {
 
     // ==================== DTC & MEASURING BLOCKS ====================
 
-    private fun readFaultCodes() {
+     private fun readFaultCodes() {
         if (!isConnectedToEcu) {
             log("Press Connect first!")
             return
@@ -637,28 +642,30 @@ class MainActivity : AppCompatActivity() {
             if (activeProtocol == "KWP2000") {
                 log("Reading KWP2000 DTCs...")
                 val resp = sendKwp2000Payload(byteArrayOf(0x18, 0x00, 0xFF.toByte(), 0x00))
-                log("DTC Raw: ${resp.toHex()}")
                 val idx = resp.indexOf(0x58.toByte())
                 if (idx != -1 && resp.size > idx + 1) {
                     val count = resp[idx + 1].toInt() and 0xFF
                     if (count == 0) {
-                        log("0 DTCs found.")
+                        log("0 DTCs found. No errors!")
                     } else {
+                        log("Found $count DTC(s):")
                         var pos = idx + 2
                         for (i in 0 until count) {
                             if (pos + 2 < resp.size) {
-                                val code = ((resp[pos].toInt() and 0xFF) shl 8) or (resp[pos + 1].toInt() and 0xFF)
+                                val hi = resp[pos].toInt() and 0xFF
+                                val lo = resp[pos + 1].toInt() and 0xFF
                                 val st = resp[pos + 2].toInt() and 0xFF
-                                val cStr = code.toString().padStart(5, '0')
-                                val hStr = code.toString(16).uppercase().padStart(4, '0')
-                                val flag = if ((st and 0x80) != 0) "[Interm]" else "[Static]"
-                                log("- $cStr ($hStr) $flag: ${vagDtcDict[cStr] ?: "VAG DTC"}")
+                                val pCode = formatObdPCode(hi, lo)
+                                val isInterm = ((st and 0x04) != 0) || ((st and 0x80) != 0 && (st and 0x01) == 0)
+                                val flag = if (isInterm) "[Interm]" else "[Active]"
+                                val desc = vagDtcDict[pCode] ?: "VAG Powertrain DTC"
+                                log("- $pCode $flag (st:%02X): $desc".format(st))
                                 pos += 3
                             }
                         }
                     }
                 } else {
-                    log("No 0x58 response.")
+                    log("No 0x58 response: ${resp.toHex()}")
                 }
             } else if (activeProtocol == "KWP1281") {
                 val port = usbPort ?: return@launch
@@ -697,7 +704,22 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-        private fun clearFaultCodes() {
+
+    private fun formatObdPCode(hi: Int, lo: Int): String {
+        val prefix = when ((hi shr 6) and 0x03) {
+            0 -> "P"
+            1 -> "C"
+            2 -> "B"
+            else -> "U"
+        }
+        val d1 = (hi shr 4) and 0x03
+        val d2 = hi and 0x0F
+        val d3 = (lo shr 4) and 0x0F
+        val d4 = lo and 0x0F
+        return String.format(Locale.US, "%s%d%X%X%X", prefix, d1, d2, d3, d4)
+    }
+
+    private fun clearFaultCodes() {
         if (!isConnectedToEcu) {
             log("Press Connect first!")
             return
@@ -705,8 +727,19 @@ class MainActivity : AppCompatActivity() {
         pollingJob?.cancel()
         scope.launch(Dispatchers.IO) {
             if (activeProtocol == "KWP2000") {
-                val resp = sendKwp2000Payload(byteArrayOf(0x14, 0xFF.toByte(), 0x00))
-                log(if (resp.contains(0x54.toByte())) "KWP2000 DTCs cleared!" else "Clear resp: ${resp.toHex()}")
+                var resp = sendKwp2000Payload(byteArrayOf(0x14, 0xFF.toByte(), 0x00))
+                // If ECU replies 7F 14 78 (ResponsePending), wait and read final 0x54 confirmation
+                if (resp.contains(0x78.toByte()) && !resp.contains(0x54.toByte())) {
+                    delay(250)
+                    val extra = ByteArray(64)
+                    val n = try { usbPort?.read(extra, 300) ?: 0 } catch (_: Exception) { 0 }
+                    if (n > 0) resp += extra.copyOf(n)
+                }
+                if (resp.contains(0x54.toByte())) {
+                    log("KWP2000 DTCs cleared!")
+                } else {
+                    log("Clear resp (try ignition ON, engine OFF): ${resp.toHex()}")
+                }
             } else if (activeProtocol == "KWP1281") {
                 val port = usbPort ?: return@launch
                 while (!isBusy.compareAndSet(false, true)) delay(10)
@@ -720,6 +753,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+
 
     private fun toggleGroupPolling() {
         if (pollingJob?.isActive == true) {
