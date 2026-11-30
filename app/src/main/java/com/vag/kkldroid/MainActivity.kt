@@ -367,8 +367,21 @@ class MainActivity : AppCompatActivity() {
         }
         tvCellValues = valList
         tvCellLabels = lblList
-        root.addView(pageLive, LinearLayout.LayoutParams(-1, 0, 1f))
+                tvCellValues = valList
+        tvCellLabels = lblList
 
+        val btnTba060 = Button(this).apply {
+            text = "АДАПТАЦИЯ ДРОССЕЛЬНОЙ ЗАСЛОНКИ (060)"
+            textSize = 12f
+            setTextColor(Color.parseColor("#79C0FF"))
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#161B22", "#388BFD", 10f)
+            setOnClickListener { confirmThrottleAdaptation060() }
+        }
+        pageLive.addView(btnTba060, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(2) })
+
+        root.addView(pageLive, LinearLayout.LayoutParams(-1, 0, 1f))
+        
         pageLog = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
