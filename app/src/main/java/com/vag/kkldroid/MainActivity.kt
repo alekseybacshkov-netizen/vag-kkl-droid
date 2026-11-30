@@ -1044,3 +1044,40 @@ class MainActivity : AppCompatActivity() {
             0x17 -> Pair(String.format(Locale.US, "%.1f %%", a * b * 0.0039), "СКВАЖНОСТЬ")
             0x19 -> Pair(String.format(Locale.US, "%.2f г/с", (b * 1.421) + (a / 182.0)), "РАСХОД ВОЗДУХА")
             0x1B -> Pair(String.format(Locale.US, "%.1f BTDC", (b - 128) * a * 0.01), "УОЗ")
+            0x21 -> Pair(String.format(Locale.US, "%.1f %%", if (a == 0) b * 1.0 else (b * 100.0) / a), "ПРОЦЕНТ")
+            0x25 -> Pair("Код: $b", "СОСТОЯНИЕ")
+            0x36 -> Pair(((a shl 8) or b).toString(), "СЧЁТЧИК")
+            else -> Pair("$a / $b", "ФОРМУЛА %02X".format(f))
+        }
+    }
+
+    private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
+        if (received.size <= sent.size) return byteArrayOf()
+        for (i in sent.indices) if (sent[i] != received[i]) return received
+        return received.sliceArray(sent.size until received.size)
+    }
+
+    private fun extractPrintableAscii(bytes: ByteArray): String {
+        val sb = StringBuilder()
+        for (b in bytes) {
+            val c = b.toInt() and 0xFF
+            if (c in 32..126) sb.append(c.toChar())
+        }
+        return sb.toString().trim()
+    }
+
+    private fun log(msg: String) {
+        scope.launch(Dispatchers.Main) { tvOutput.append("$msg\n") }
+    }
+
+    private fun ByteArray.toHex(): String = joinToString(" ") { "%02X".format(it) }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        pollingJob?.cancel()
+        keepAliveJob?.cancel()
+        try { usbPort?.close() } catch (_: Exception) {}
+        try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
+    }
+                }
+                
