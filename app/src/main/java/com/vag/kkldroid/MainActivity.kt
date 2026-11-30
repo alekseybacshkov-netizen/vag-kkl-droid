@@ -18,6 +18,7 @@ import android.text.InputType
 import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -60,6 +61,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvCellValues: List<TextView>
     private lateinit var tvCellLabels: List<TextView>
     private lateinit var tvOutput: TextView
+
+    private lateinit var boostOverlay: LinearLayout
+    private lateinit var tvBoostBigBar: TextView
+    private lateinit var tvBoostPeakBar: TextView
+    private lateinit var tvBoostReqAct: TextView
+    private lateinit var tvBoostRpm: TextView
+    private lateinit var pbBoostBar: ProgressBar
+    private var maxBoostBar = -1.0
 
     private val vagDtcDict = mapOf(
         "P0010" to "Регулятор фаз (N205): сбой электрической цепи",
@@ -258,7 +267,7 @@ class MainActivity : AppCompatActivity() {
         dtcScroll.addView(dtcListContainer)
         pageDtc.addView(dtcScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(pageDtc, LinearLayout.LayoutParams(-1, 0, 1f))
-                pageLive = LinearLayout(this).apply {
+        pageLive = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
@@ -339,7 +348,7 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     background = makeCardBg("#161B22", "#263238", 14f)
-                    setPadding(dp(10), dp(14), dp(10), dp(14))
+                    setPadding(dp(10), dp(12), dp(10), dp(12))
                 }
                 val lbl = TextView(this).apply {
                     text = "ОКНО ${idx + 1}"
@@ -353,13 +362,13 @@ class MainActivity : AppCompatActivity() {
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(Color.parseColor("#58A6FF"))
                     gravity = Gravity.CENTER
-                    setPadding(0, dp(6), 0, 0)
+                    setPadding(0, dp(4), 0, 0)
                 }
                 lblList.add(lbl)
                 valList.add(vTxt)
                 cellCard.addView(lbl)
                 cellCard.addView(vTxt)
-                gridRow.addView(cellCard, LinearLayout.LayoutParams(0, dp(105), 1f).apply {
+                gridRow.addView(cellCard, LinearLayout.LayoutParams(0, dp(92), 1f).apply {
                     if (colIdx == 0) rightMargin = dp(8)
                 })
             }
@@ -367,8 +376,16 @@ class MainActivity : AppCompatActivity() {
         }
         tvCellValues = valList
         tvCellLabels = lblList
-                tvCellValues = valList
-        tvCellLabels = lblList
+
+        val btnFullBoost = Button(this).apply {
+            text = "НАДДУВ ВО ВЕСЬ ЭКРАН (ГРУППА 115)"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#1F6FEB", "#58A6FF", 10f)
+            setOnClickListener { openFullScreenBoost() }
+        }
+        pageLive.addView(btnFullBoost, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(2) })
 
         val btnTba060 = Button(this).apply {
             text = "АДАПТАЦИЯ ДРОССЕЛЬНОЙ ЗАСЛОНКИ (060)"
@@ -378,10 +395,9 @@ class MainActivity : AppCompatActivity() {
             background = makeCardBg("#161B22", "#388BFD", 10f)
             setOnClickListener { confirmThrottleAdaptation060() }
         }
-        pageLive.addView(btnTba060, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(2) })
-
+        pageLive.addView(btnTba060, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
         root.addView(pageLive, LinearLayout.LayoutParams(-1, 0, 1f))
-        
+
         pageLog = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -405,8 +421,99 @@ class MainActivity : AppCompatActivity() {
         }
         pageLog.addView(tvOutput, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(pageLog, LinearLayout.LayoutParams(-1, 0, 1f))
+                val frameRoot = FrameLayout(this)
+        frameRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
 
-        setContentView(root)
+        boostOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#080B10"))
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+            visibility = View.GONE
+            isClickable = true
+        }
+
+        val tvBoostTitle = TextView(this).apply {
+            text = "ДАВЛЕНИЕ НАДДУВА 1.8T (ГРУППА 115)"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#8B949E"))
+            gravity = Gravity.CENTER
+        }
+        boostOverlay.addView(tvBoostTitle)
+
+        tvBoostBigBar = TextView(this).apply {
+            text = "0.00 BAR"
+            textSize = 54f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#3FB950"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, dp(8))
+        }
+        boostOverlay.addView(tvBoostBigBar)
+
+        pbBoostBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 200
+            progress = 70
+        }
+        boostOverlay.addView(pbBoostBar, LinearLayout.LayoutParams(-1, dp(24)).apply {
+            topMargin = dp(8)
+            bottomMargin = dp(18)
+        })
+
+        tvBoostPeakBar = TextView(this).apply {
+            text = "ПИК (MAX): 0.00 BAR"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E3B341"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(16))
+        }
+        boostOverlay.addView(tvBoostPeakBar)
+
+        tvBoostReqAct = TextView(this).apply {
+            text = "Запрос (3): --- мбар   |   Факт (4): --- мбар"
+            textSize = 16f
+            setTextColor(Color.parseColor("#E6EDF3"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        boostOverlay.addView(tvBoostReqAct)
+
+        tvBoostRpm = TextView(this).apply {
+            text = "Обороты: --- RPM"
+            textSize = 16f
+            setTextColor(Color.parseColor("#79C0FF"))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(28))
+        }
+        boostOverlay.addView(tvBoostRpm)
+
+        val boostBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnResetPeak = Button(this).apply {
+            text = "СБРОС ПИКА"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            background = makeCardBg("#21262D", "#484F58", 12f)
+            setOnClickListener {
+                maxBoostBar = -1.0
+                tvBoostPeakBar.text = "ПИК (MAX): 0.00 BAR"
+            }
+        }
+        val btnCloseBoost = Button(this).apply {
+            text = "ЗАКРЫТЬ"
+            textSize = 13f
+            setTextColor(Color.parseColor("#FF7B72"))
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#21262D", "#DA3633", 12f)
+            setOnClickListener { closeFullScreenBoost() }
+        }
+        boostBtnRow.addView(btnResetPeak, LinearLayout.LayoutParams(0, dp(48), 1f).apply { rightMargin = dp(10) })
+        boostBtnRow.addView(btnCloseBoost, LinearLayout.LayoutParams(0, dp(48), 1f))
+        boostOverlay.addView(boostBtnRow, LinearLayout.LayoutParams(-1, -2))
+
+        frameRoot.addView(boostOverlay, FrameLayout.LayoutParams(-1, -1))
+        setContentView(frameRoot)
         selectTab(0)
 
         val filter = IntentFilter(ACTION_USB_PERMISSION)
@@ -431,7 +538,8 @@ class MainActivity : AppCompatActivity() {
         btnMinus.setOnClickListener { stepGroup(-1) }
         btnPlus.setOnClickListener { stepGroup(1) }
     }
-        private fun selectTab(idx: Int) {
+
+    private fun selectTab(idx: Int) {
         pageDtc.visibility = if (idx == 0) View.VISIBLE else View.GONE
         pageLive.visibility = if (idx == 1) View.VISIBLE else View.GONE
         pageLog.visibility = if (idx == 2) View.VISIBLE else View.GONE
@@ -457,8 +565,7 @@ class MainActivity : AppCompatActivity() {
             toggleGroupPolling()
         }
     }
-
-    private fun updateConnectionUi(connected: Boolean, statusText: String, ecuText: String) {
+        private fun updateConnectionUi(connected: Boolean, statusText: String, ecuText: String) {
         scope.launch(Dispatchers.Main) {
             tvStatus.text = statusText
             tvStatus.setTextColor(Color.parseColor(if (connected) "#3FB950" else "#FF7B72"))
@@ -489,7 +596,6 @@ class MainActivity : AppCompatActivity() {
                     PendingIntent.getBroadcast(this, 0, permIntent, flags)
                 )
             } else {
-
                 connectUsbAndEcu()
             }
         } catch (e: Exception) {
@@ -503,6 +609,8 @@ class MainActivity : AppCompatActivity() {
         isConnectedToEcu = false
         activeProtocol = ""
         isBusy.set(false)
+        boostOverlay.visibility = View.GONE
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try { usbPort?.close() } catch (_: Exception) {}
         usbPort = null
         btnPollToggle.text = "СТАРТ ОПРОСА"
@@ -564,72 +672,6 @@ class MainActivity : AppCompatActivity() {
     }
         private suspend fun performFastOr5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
         val methods = if (address == 0x01) {
-            listOf("M3: FastInit", "M2: Break5Baud")
-        } else {
-            listOf("M2: Break5Baud", "M1: 2400Baud5Baud")
-        }
-        for (m in methods) {
-            log("Пробуждение: $m...")
-            val res = when {
-                m.startsWith("M3") -> tryFastInit(port, address)
-                m.startsWith("M2") -> try5BaudHardwareBreak(port, address)
-                else -> try5BaudContinuous2400(port, address)
-            }
-            if (res.contains(0x55.toByte())) return res
-            delay(250)
-        }
-        return byteArrayOf()
-    }
-
-    private suspend fun tryFastInit(port: UsbSerialPort, address: Int): ByteArray {
-        if (address != 0x01) return byteArrayOf()
-        try {
-            port.dtr = true
-            port.rts = false
-        } catch (_: Exception) {}
-        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        delay(300)
-        port.read(ByteArray(256), 10)
-
-        port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        port.write(ByteArray(6) { 0x00 }, 50)
-        delay(25)
-        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        delay(25)
-        port.read(ByteArray(128), 5)
-
-        val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
-        port.write(fastStart, 100)
-        delay(60)
-
-        val buf = ByteArray(64)
-        val total = mutableListOf<Byte>()
-        val t0 = System.currentTimeMillis()
-        while (System.currentTimeMillis() - t0 < 400) {
-            val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
-            if (r > 0) {
-                for (i in 0 until r) total.add(buf[i])
-            } else if (total.size > fastStart.size) {
-                break
-            }
-        }
-        return if (total.contains(0xC1.toByte())) byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte()) else byteArrayOf()
-    }
-
-    private suspend fun try5BaudHardwareBreak(port: UsbSerialPort, address: Int): ByteArray {
-        return try {
-            port.dtr = true
-            port.rts = true
-            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            delay(300)
-            port.read(ByteArray(256), 10)
-
-            val bits = IntArray(10)
-            bits.set(0, 0)
-            for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
-            bits.set(9, 1)
-    private suspend fun performFastOr5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
-        val methods = if (address == 0x01) {
             listOf("M3: FastInit", "M2A: Break (RTS=0)", "M2B: Break (RTS=1)", "M1: 50Baud-UART")
         } else {
             listOf("M2A: Break (RTS=0)", "M2B: Break (RTS=1)", "M1: 50Baud-UART", "M4: 2400Continuous")
@@ -711,188 +753,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun try5BaudUart50Baud(port: UsbSerialPort, address: Int): ByteArray {
-        return try {
-            port.dtr = true
-            port.rts = false
-            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            delay(350)
-            port.read(ByteArray(256), 10)
-
-            port.setParameters(50, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            val bits = IntArray(10)
-            bits.set(0, 0)
-            for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
-            bits.set(9, 1)
-
-            for (b in 0..9) {
-                val tStart = System.currentTimeMillis()
-                if (bits.get(b) == 0) {
-                    port.write(byteArrayOf(0x00), 180)
-                }
-                val elapsed = System.currentTimeMillis() - tStart
-                if (elapsed < 200) delay(200 - elapsed)
-            }
-            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            waitForSync55(port, 800)
-        } catch (e: Exception) {
-            log("50Baud err: ${e.message}")
-            byteArrayOf()
-        }
-    }
-
-    private suspend fun try5BaudContinuous2400(port: UsbSerialPort, address: Int): ByteArray {
-        try {
-            port.dtr = true
-            port.rts = false
-        } catch (_: Exception) {}
-        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        delay(300)
-        port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-
-        val bits = IntArray(10)
-        bits.set(0, 0)
-        for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
-        bits.set(9, 1)
-
-        val chunk = byteArrayOf(0x00, 0x00, 0x00)
-        for (b in 0..9) {
-            val tEnd = System.currentTimeMillis() + 200
-            if (bits.get(b) == 0) {
-                while (System.currentTimeMillis() < tEnd) {
-                    port.write(chunk, 30)
-                    delay(10)
-                }
-            } else {
-                delay(200)
-            }
-        }
-        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        return waitForSync55(port, 800)
-    }
-
-    private suspend fun waitForSync55(port: UsbSerialPort, timeoutMs: Int): ByteArray {
-        val collected = mutableListOf<Byte>()
-        val buf = ByteArray(64)
-        val start = System.currentTimeMillis()
-        while (System.currentTimeMillis() - start < timeoutMs) {
-            val n = try { port.read(buf, 30) } catch (_: Exception) { 0 }
-            if (n > 0) {
-                for (i in 0 until n) collected.add(buf[i])
-                val idx55 = collected.indexOf(0x55.toByte())
-                if (idx55 != -1 && collected.size >= idx55 + 3) break
-            }
-        }
-        val arr = collected.toByteArray()
-        if (arr.isNotEmpty()) log("Probe RX: ${arr.toHex()}")
-        return arr
-    }
-
-    private suspend fun initKwp2000Session(port: UsbSerialPort) {
-        try { port.read(ByteArray(32), 120) } catch (_: Exception) {}
-        delay(40)
-        sendKwp2000Payload(byteArrayOf(0x10, 0x89.toByte()))
-        activeProtocol = "KWP2000"
-        isConnectedToEcu = true
-
-        val idResp = sendKwp2000Payload(byteArrayOf(0x1A, 0x9B.toByte()))
-        val idx5A = idResp.indexOf(0x5A.toByte())
-        val ascii = if (idx5A != -1 && idResp.size > idx5A + 2) {
-            extractPrintableAscii(idResp.sliceArray((idx5A + 2) until idResp.size))
-        } else {
-            extractPrintableAscii(idResp)
-        }
-
-        val ecuTitle = ascii.ifEmpty { "1.8T AWM (KWP2000)" }
-        updateConnectionUi(true, "Связь: KWP2000 Активна", "ЭБУ: $ecuTitle")
-        log("Подключено KWP2000: $ecuTitle")
-
-        keepAliveJob = scope.launch(Dispatchers.IO) {
-            while (isActive && isConnectedToEcu) {
-                delay(2000)
-                if (!isBusy.get() && pollingJob?.isActive != true) {
-    private suspend fun performFastOr5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
-        val methods = if (address == 0x01) {
-            listOf("M3: FastInit", "M2A: Break (RTS=0)", "M2B: Break (RTS=1)", "M1: 50Baud-UART")
-        } else {
-            listOf("M2A: Break (RTS=0)", "M2B: Break (RTS=1)", "M1: 50Baud-UART", "M4: 2400Continuous")
-        }
-        for (m in methods) {
-            log("Пробуждение: $m...")
-            val res = when {
-                m.startsWith("M3") -> tryFastInit(port, address)
-                m.startsWith("M2A") -> try5BaudHardwareBreak(port, address, rtsState = false)
-                m.startsWith("M2B") -> try5BaudHardwareBreak(port, address, rtsState = true)
-                m.startsWith("M1") -> try5BaudUart50Baud(port, address)
-                else -> try5BaudContinuous2400(port, address)
-            }
-            if (res.contains(0x55.toByte())) return res
-            delay(350)
-        }
-        return byteArrayOf()
-    }
-
-    private suspend fun tryFastInit(port: UsbSerialPort, address: Int): ByteArray {
-        if (address != 0x01) return byteArrayOf()
-        try {
-            port.dtr = true
-            port.rts = false
-        } catch (_: Exception) {}
-        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        delay(300)
-        port.read(ByteArray(256), 10)
-
-        port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        port.write(ByteArray(6) { 0x00 }, 50)
-        delay(25)
-        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        delay(25)
-        port.read(ByteArray(128), 5)
-
-        val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
-        port.write(fastStart, 100)
-        delay(60)
-
-        val buf = ByteArray(64)
-        val total = mutableListOf<Byte>()
-        val t0 = System.currentTimeMillis()
-        while (System.currentTimeMillis() - t0 < 400) {
-            val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
-            if (r > 0) {
-                for (i in 0 until r) total.add(buf[i])
-            } else if (total.size > fastStart.size) {
-                break
-            }
-        }
-        return if (total.contains(0xC1.toByte())) byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte()) else byteArrayOf()
-    }
-
-    private suspend fun try5BaudHardwareBreak(port: UsbSerialPort, address: Int, rtsState: Boolean): ByteArray {
-        return try {
-            port.dtr = true
-            port.rts = rtsState
-            port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-            port.setBreak(false)
-            delay(350)
-            port.read(ByteArray(256), 10)
-
-            val bits = IntArray(10)
-            bits.set(0, 0)
-            for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
-            bits.set(9, 1)
-
-            for (b in 0..9) {
-                port.setBreak(bits.get(b) == 0)
-                delay(200)
-            }
-            port.setBreak(false)
-            waitForSync55(port, 800)
-        } catch (e: Exception) {
-            try { port.setBreak(false) } catch (_: Exception) {}
-            log("Break err: ${e.message}")
-            byteArrayOf()
-        }
-    }
     private suspend fun try5BaudUart50Baud(port: UsbSerialPort, address: Int): ByteArray {
         return try {
             port.dtr = true
@@ -1311,7 +1171,8 @@ class MainActivity : AppCompatActivity() {
         cb.setPrimaryClip(ClipData.newPlainText("VAG DTC", lastDtcReport))
         Toast.makeText(this, "Ошибки скопированы", Toast.LENGTH_SHORT).show()
     }
-        private fun toggleGroupPolling() {
+
+    private fun toggleGroupPolling() {
         if (pollingJob?.isActive == true) {
             pollingJob?.cancel()
             btnPollToggle.text = "СТАРТ ОПРОСА"
@@ -1372,120 +1233,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
-    private fun decodeVagFormula(f: Int, a: Int, b: Int): Pair<String, String> {
+        private fun decodeVagFormula(f: Int, a: Int, b: Int): Pair<String, String> {
         return when (f) {
-            0x01 -> Pair(String.format(Locale.US, "%.0f RPM", a * b * 0.2), "ОБОРОТЫ")
-            0x02 -> Pair(String.format(Locale.US, "%.1f %%", a * b * 0.002), "НАГРУЗКА")
-            0x03 -> Pair(String.format(Locale.US, "%.1f °", a * b * 0.002), "УГОЛ / ДРОССЕЛЬ")
-            0x04 -> Pair(String.format(Locale.US, "%.1f ATDC", (b - 127) * a * 0.01), "УОЗ")
-            0x05 -> Pair(String.format(Locale.US, "%.1f °C", a * (b - 100) * 0.1), "ТЕМПЕРАТУРА")
-            0x06 -> Pair(String.format(Locale.US, "%.2f V", a * b * 0.001), "НАПРЯЖЕНИЕ")
-            0x07 -> Pair(String.format(Locale.US, "%.0f км/ч", a * b * 0.01), "СКОРОСТЬ")
-            0x08 -> Pair(String.format(Locale.US, "%.1f", a * b * 0.1), "ЗНАЧЕНИЕ")
-            0x09 -> Pair(String.format(Locale.US, "%.1f °", (b - 127) * a * 0.02), "УГОЛ")
-            0x0B -> Pair(String.format(Locale.US, "%.3f", a * (b - 128) * 0.0001 + 1.0), "ЛЯМБДА")
-            0x0E -> Pair(String.format(Locale.US, "%.2f бар", a * b * 0.005), "ДАВЛЕНИЕ")
-            0x0F -> Pair(String.format(Locale.US, "%.2f мс", a * b * 0.01), "ВРЕМЯ ВПРЫСКА")
-            0x10 -> Pair(b.toString(2).padStart(8, '0'), "БИТОВЫЕ ФЛАГИ")
-            0x12 -> Pair(String.format(Locale.US, "%.0f мбар", a * b * 0.04), "НАДДУВ")
-            0x14 -> Pair(String.format(Locale.US, "%.1f %%", a * (b - 128) * 0.01), "КОРРЕКЦИЯ")
-            0x15 -> Pair(String.format(Locale.US, "%.2f V", a * b * 0.001), "НАПРЯЖЕНИЕ")
-            0x16 -> Pair(String.format(Locale.US, "%.2f мс", a * b * 0.001), "ВРЕМЯ")
-            0x17 -> Pair(String.format(Locale.US, "%.1f %%", a * b * 0.0039), "СКВАЖНОСТЬ")
-            0x19 -> Pair(String.format(Locale.US, "%.2f г/с", (b * 1.421) + (a / 182.0)), "РАСХОД ВОЗДУХА")
-            0x1B -> Pair(String.format(Locale.US, "%.1f BTDC", (b - 128) * a * 0.01), "УОЗ")
-            0x21 -> Pair(String.format(Locale.US, "%.1f %%", if (a == 0) b * 1.0 else (b * 100.0) / a), "ПРОЦЕНТ")
-            0x25 -> Pair("Код: $b", "СОСТОЯНИЕ")
-            0x36 -> Pair(((a shl 8) or b).toString(), "СЧЁТЧИК")
-            else -> Pair("$a / $b", "ФОРМУЛА %02X".format(f))
-        }
-    }
-    private fun confirmThrottleAdaptation060() {
-        if (!isConnectedToEcu || activeProtocol != "KWP2000") {
-            Toast.makeText(this, "Подключитесь к двигателю 1.8T (KWP2000)", Toast.LENGTH_SHORT).show()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("Адаптация ДЗ (Канал 060)")
-            .setMessage("Проверьте условия перед запуском:\n• Зажигание ВКЛ, двигатель ЗАГЛУШЕН\n• Педаль газа не нажата\n• Ошибки в ЭБУ предварительно стёрты\n\nЗапустить базовую установку 060?")
-            .setPositiveButton("Запустить") { _, _ -> runThrottleAdaptation060() }
-            .setNegativeButton("Отмена", null)
-            .show()
-    }
-
-    private fun runThrottleAdaptation060() {
-        pollingJob?.cancel()
-        etGroup.setText("060")
-        btnPollToggle.text = "СТОП ОПРОСА"
-        log("Запуск адаптации ДЗ (группа 060)...")
-
-        pollingJob = scope.launch(Dispatchers.IO) {
-            val startResp = sendKwp2000Payload(byteArrayOf(0x31, 0x60, 0x00))
-            log("TBA 060 Start RX: ${startResp.toHex()}")
-
-            for (step in 1..35) {
-                if (!isActive || !isConnectedToEcu) break
-                val resp = sendKwp2000Payload(byteArrayOf(0x21, 0x60))
-                val idx = resp.indexOf(0x61.toByte())
-                if (idx != -1 && resp.size > idx + 2) {
-                    val data = resp.sliceArray((idx + 2) until resp.size)
-                    parseVagTriplets(data)
-
-                    if (data.size >= 12) {
-                        val statusVal = data.get(11).toInt() and 0xFF
-                        val statusText = when (statusVal) {
-                            0 -> "ADP RUN..."
-                            1 -> "ADP OK ✓"
-                            2 -> "ADP ERROR!"
-                            else -> "СТАТУС: $statusVal"
-                        }
-                        withContext(Dispatchers.Main) {
-                            tvCellValues.get(3).text = statusText
-                            tvCellLabels.get(3).text = "СТАТУС АДАПТАЦИИ"
-                        }
-                        if (statusVal == 1 || statusVal == 2) {
-                            log("Адаптация ДЗ завершена: $statusText")
-                            break
-                        }
-                    }
-                }
-                delay(300)
-            }
-
-            sendKwp2000Payload(byteArrayOf(0x32, 0x60))
-            withContext(Dispatchers.Main) {
-                btnPollToggle.text = "СТАРТ ОПРОСА"
-            }
-        }
-    }
-    
-    private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
-        if (received.size <= sent.size) return byteArrayOf()
-        for (i in sent.indices) if (sent[i] != received[i]) return received
-        return received.sliceArray(sent.size until received.size)
-    }
-
-    private fun extractPrintableAscii(bytes: ByteArray): String {
-        val sb = StringBuilder()
-        for (b in bytes) {
-            val c = b.toInt() and 0xFF
-            if (c in 32..126) sb.append(c.toChar())
-        }
-        return sb.toString().trim()
-    }
-
-    private fun log(msg: String) {
-        scope.launch(Dispatchers.Main) { tvOutput.append("$msg\n") }
-    }
-
-    private fun ByteArray.toHex(): String = joinToString(" ") { "%02X".format(it) }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        pollingJob?.cancel()
-        keepAliveJob?.cancel()
-        try { usbPort?.close() } catch (_: Exception) {}
-        try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
-    }
-}
+            0x01 -> Pair(String.format(Locale.US,
+                                       
