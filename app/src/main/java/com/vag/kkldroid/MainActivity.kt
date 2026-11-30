@@ -1117,7 +1117,65 @@ class MainActivity : AppCompatActivity() {
             else -> Pair("$a / $b", "ФОРМУЛА %02X".format(f))
         }
     }
+    private fun confirmThrottleAdaptation060() {
+        if (!isConnectedToEcu || activeProtocol != "KWP2000") {
+            Toast.makeText(this, "Подключитесь к двигателю 1.8T (KWP2000)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Адаптация ДЗ (Канал 060)")
+            .setMessage("Проверьте условия перед запуском:\n• Зажигание ВКЛ, двигатель ЗАГЛУШЕН\n• Педаль газа не нажата\n• Ошибки в ЭБУ предварительно стёрты\n\nЗапустить базовую установку 060?")
+            .setPositiveButton("Запустить") { _, _ -> runThrottleAdaptation060() }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
 
+    private fun runThrottleAdaptation060() {
+        pollingJob?.cancel()
+        etGroup.setText("060")
+        btnPollToggle.text = "СТОП ОПРОСА"
+        log("Запуск адаптации ДЗ (группа 060)...")
+
+        pollingJob = scope.launch(Dispatchers.IO) {
+            val startResp = sendKwp2000Payload(byteArrayOf(0x31, 0x60, 0x00))
+            log("TBA 060 Start RX: ${startResp.toHex()}")
+
+            for (step in 1..35) {
+                if (!isActive || !isConnectedToEcu) break
+                val resp = sendKwp2000Payload(byteArrayOf(0x21, 0x60))
+                val idx = resp.indexOf(0x61.toByte())
+                if (idx != -1 && resp.size > idx + 2) {
+                    val data = resp.sliceArray((idx + 2) until resp.size)
+                    parseVagTriplets(data)
+
+                    if (data.size >= 12) {
+                        val statusVal = data.get(11).toInt() and 0xFF
+                        val statusText = when (statusVal) {
+                            0 -> "ADP RUN..."
+                            1 -> "ADP OK ✓"
+                            2 -> "ADP ERROR!"
+                            else -> "СТАТУС: $statusVal"
+                        }
+                        withContext(Dispatchers.Main) {
+                            tvCellValues.get(3).text = statusText
+                            tvCellLabels.get(3).text = "СТАТУС АДАПТАЦИИ"
+                        }
+                        if (statusVal == 1 || statusVal == 2) {
+                            log("Адаптация ДЗ завершена: $statusText")
+                            break
+                        }
+                    }
+                }
+                delay(300)
+            }
+
+            sendKwp2000Payload(byteArrayOf(0x32, 0x60))
+            withContext(Dispatchers.Main) {
+                btnPollToggle.text = "СТАРТ ОПРОСА"
+            }
+        }
+    }
+    
     private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
         if (received.size <= sent.size) return byteArrayOf()
         for (i in sent.indices) if (sent[i] != received[i]) return received
