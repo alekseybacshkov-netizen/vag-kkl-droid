@@ -1,18 +1,23 @@
 package com.vag.kkldroid
 
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.text.method.ScrollingMovementMethod
 import android.view.Gravity
+import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AppCompatActivity
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -26,7 +31,7 @@ class MainActivity : AppCompatActivity() {
     private val ACTION_USB_PERMISSION = "com.vag.kkldroid.USB_PERMISSION"
     private var usbPort: UsbSerialPort? = null
     private var isConnectedToEcu = false
-    private var activeProtocol = "" // "KWP2000" or "KWP1281"
+    private var activeProtocol = ""
     private var kwp1281Seq = 0x01
 
     private var keepAliveJob: Job? = null
@@ -34,149 +39,369 @@ class MainActivity : AppCompatActivity() {
     private val isBusy = AtomicBoolean(false)
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
+    private lateinit var viewDotStatus: View
     private lateinit var tvStatus: TextView
     private lateinit var tvEcuInfo: TextView
-    private lateinit var tvOutput: TextView
     private lateinit var spinnerModule: Spinner
-    private lateinit var etGroup: EditText
-    private lateinit var tvCells: List<TextView>
 
-        private val vagDtcDict = mapOf(
-        "P0010" to "Regulyator faz (N205): sboy cepi",
-        "P0011" to "Regulyator faz: sdvig v storonu rannego",
-        "P0012" to "Regulyator faz: sdvig v storonu pozdnego",
-        "P0030" to "Podogrev lyambda-zonda 1 (B1 S1): sboy cepi",
-        "P0036" to "Podogrev lyambda-zonda 2 (B1 S2): sboy cepi",
-        "P0102" to "DMRV (G70): nizkiy uroven signala",
-        "P0103" to "DMRV (G70): vysokiy uroven signala",
-        "P0118" to "Datchik temperatury OZH (G62): vysokiy signal",
-        "P0130" to "Lyambda-zond 1: sboy elektricheskoy cepi",
-        "P0171" to "Smes slishkom bednaya (B1)",
-        "P0172" to "Smes slishkom bogataya (B1)",
-        "P0300" to "Obnaruzheny mnozhestvennye propuski vosplameneniya",
-        "P0301" to "Propuski vosplameneniya: cilindr 1",
-        "P0302" to "Propuski vosplameneniya: cilindr 2",
-        "P0303" to "Propuski vosplameneniya: cilindr 3",
-        "P0304" to "Propuski vosplameneniya: cilindr 4",
-        "P0321" to "DPKV (G28): nedostoverny signal",
-        "P0341" to "DPRV (G40): nedostoverny signal",
-        "P0411" to "Sistema vtorichnogo vozduha: nepravilny potok",
-        "P0418" to "Sistema vtorichnogo vozduha: sboy cepi rele (J299)",
-        "P0441" to "Sistema ventilyacii baka EVAP: neverny potok",
-        "P1127" to "Pereobogashenie smesi pod nagruzkoy",
-        "P1128" to "Pereobednenie smesi pod nagruzkoy",
-        "P1297" to "Padenie davleniya mezhdu turbinoy i drosselem",
-        "P1557" to "Regulyator nadduva: vyhod za verhniy predel (Pereduv)",
-        "P1570" to "Blokirovka bloka upravleniya dvigatelem (Immo)",
-        "P1602" to "Nizkoe napryazhenie na klemme 30",
-        "00515" to "G40 - Datchik Holla (DPRV)",
-        "00525" to "G39 - Lyambda-zond",
-        "00532" to "Napryazhenie pitaniya B+",
-        "00588" to "N95 - Piropatron podushki voditelya",
-        "01176" to "Klyuch: slishkom slabyy signal (Immo)",
-        "01314" to "Blok upravleniya dvigatelem: net svyazi"
+    private lateinit var tabBtnDtc: TextView
+    private lateinit var tabBtnLive: TextView
+    private lateinit var tabBtnLog: TextView
+    private lateinit var pageDtc: LinearLayout
+    private lateinit var pageLive: LinearLayout
+    private lateinit var pageLog: LinearLayout
+
+    private lateinit var dtcListContainer: LinearLayout
+    private lateinit var tvDtcSummary: TextView
+    private var lastDtcReport = ""
+
+    private lateinit var etGroup: EditText
+    private lateinit var btnPollToggle: Button
+    private lateinit var tvCellValues: List<TextView>
+    private lateinit var tvCellLabels: List<TextView>
+    private lateinit var tvOutput: TextView
+
+    private val vagDtcDict = mapOf(
+        "P0010" to "Регулятор фаз (N205): сбой электрической цепи",
+        "P0011" to "Регулятор фаз: сдвиг в сторону раннего зажигания",
+        "P0012" to "Регулятор фаз: сдвиг в сторону позднего зажигания",
+        "P0030" to "Подогрев лямбда-зонда 1 (B1 S1): сбой цепи",
+        "P0036" to "Подогрев лямбда-зонда 2 (B1 S2): сбой цепи",
+        "P0102" to "ДМРВ (G70): низкий уровень сигнала",
+        "P0103" to "ДМРВ (G70): высокий уровень сигнала",
+        "P0118" to "Датчик температуры ОЖ (G62): высокий сигнал",
+        "P0130" to "Лямбда-зонд 1: сбой электрической цепи",
+        "P0171" to "Смесь слишком бедная (Банк 1)",
+        "P0172" to "Смесь слишком богатая (Банк 1)",
+        "P0300" to "Обнаружены множественные пропуски воспламенения",
+        "P0301" to "Пропуски воспламенения: цилиндр 1",
+        "P0302" to "Пропуски воспламенения: цилиндр 2",
+        "P0303" to "Пропуски воспламенения: цилиндр 3",
+        "P0304" to "Пропуски воспламенения: цилиндр 4",
+        "P0321" to "ДПКВ (G28): недостоверный сигнал",
+        "P0341" to "ДПРВ (G40): недостоверный сигнал",
+        "P0411" to "Система вторичного воздуха: неправильный поток",
+        "P0418" to "Система вторичного воздуха: сбой цепи реле (J299)",
+        "P0441" to "Система вентиляции бака EVAP: неверный поток",
+        "P1127" to "Переобогащение смеси под нагрузкой",
+        "P1128" to "Переобеднение смеси под нагрузкой",
+        "P1297" to "Падение давления между турбиной и дросселем",
+        "P1557" to "Регулятор наддува: выход за верхний предел (Передув)",
+        "P1570" to "Блокировка блока управления двигателем (Иммо)",
+        "P1602" to "Низкое напряжение на клемме 30",
+        "00515" to "G40 - Датчик Холла (ДПРВ)",
+        "00525" to "G39 - Лямбда-зонд",
+        "00532" to "Напряжение питания B+",
+        "00588" to "N95 - Пиропатрон подушки водителя",
+        "01176" to "Ключ: слишком слабый сигнал (Иммобилайзер)",
+        "01314" to "Блок управления двигателем: нет связи"
     )
+
     private val modules = listOf(
-        Pair("01 - Engine (1.8T AWM KWP2000)", 0x01),
-        Pair("02 - AT Transmission (KWP1281)", 0x02),
-        Pair("03 - ABS Brakes (KWP1281)", 0x03),
-        Pair("15 - Airbags (KWP1281)", 0x15),
-        Pair("17 - Instruments (KWP1281)", 0x17),
-        Pair("46 - Central Conv. (KWP1281)", 0x46)
+        Pair("01 - Двигатель (1.8T AWM KWP2000)", 0x01),
+        Pair("02 - АКПП (KWP1281)", 0x02),
+        Pair("03 - ABS Тормоза (KWP1281)", 0x03),
+        Pair("15 - Подушки Airbags (KWP1281)", 0x15),
+        Pair("17 - Приборная панель (KWP1281)", 0x17),
+        Pair("46 - Блок комфорта (KWP1281)", 0x46)
     )
 
     private val usbReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (ACTION_USB_PERMISSION == intent.action) {
                 val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                if (granted) connectUsbAndEcu() else log("USB permission denied.")
+                if (granted) connectUsbAndEcu() else log("Доступ к USB отклонён.")
             }
+        }
+    }
+    private fun makeCardBg(fillHex: String, strokeHex: String = "#2A363F", radiusDp: Float = 14f): GradientDrawable {
+        val d = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp * d
+            setColor(Color.parseColor(fillHex))
+            setStroke((1.2f * d).toInt(), Color.parseColor(strokeHex))
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val d = resources.displayMetrics.density
+        fun dp(v: Int) = (v * d).toInt()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#121212"))
-            setPadding(24, 24, 24, 24)
+            setBackgroundColor(Color.parseColor("#0D1117"))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
+
+        // --- TOP CONNECTION CARD ---
+        val topCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeCardBg("#161B22", "#30363D", 16f)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+
+        val statusRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        viewDotStatus = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#FF5252"))
+            }
+        }
+        statusRow.addView(viewDotStatus, LinearLayout.LayoutParams(dp(10), dp(10)).apply { rightMargin = dp(8) })
 
         tvStatus = TextView(this).apply {
-            text = "USB: Not connected"
-            setTextColor(Color.parseColor("#FF5252"))
-            setBackgroundColor(Color.parseColor("#1E1E1E"))
-            setPadding(20, 20, 20, 20)
+            text = "USB: Не подключен"
+            textSize = 13f
+            setTextColor(Color.parseColor("#FF7B72"))
             setTypeface(null, Typeface.BOLD)
         }
-        root.addView(tvStatus)
-
-        spinnerModule = Spinner(this).apply {
-            setBackgroundColor(Color.parseColor("#2C2C2C"))
-            adapter = ArrayAdapter(
-                this@MainActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                modules.map { it.first }
-            )
-        }
-        root.addView(spinnerModule)
-
-        val rowConn = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnConnect = Button(this).apply { text = "CONNECT ECU" }
-        val btnDisconnect = Button(this).apply { text = "STOP / CLOSE" }
-        rowConn.addView(btnConnect, LinearLayout.LayoutParams(0, -2, 2f))
-        rowConn.addView(btnDisconnect, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(rowConn)
+        statusRow.addView(tvStatus, LinearLayout.LayoutParams(0, -2, 1f))
+        topCard.addView(statusRow)
 
         tvEcuInfo = TextView(this).apply {
-            text = "ECU: none"
-            setTextColor(Color.LTGRAY)
-            setPadding(10, 10, 10, 10)
+            text = "ЭБУ: ожидание подключения"
+            textSize = 12f
+            setTextColor(Color.parseColor("#8B949E"))
+            setPadding(0, dp(4), 0, dp(8))
         }
-        root.addView(tvEcuInfo)
+        topCard.addView(tvEcuInfo)
 
-        val rowDtc = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val btnReadDtc = Button(this).apply { text = "02 - DTC" }
-        val btnClearDtc = Button(this).apply { text = "05 - CLEAR" }
-        rowDtc.addView(btnReadDtc, LinearLayout.LayoutParams(0, -2, 1f))
-        rowDtc.addView(btnClearDtc, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(rowDtc)
-        val rowGrp = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        spinnerModule = Spinner(this).apply {
+            background = makeCardBg("#21262D", "#38424D", 10f)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, modules.map { it.first })
+        }
+        topCard.addView(spinnerModule, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val connBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnConnect = Button(this).apply {
+            text = "ПОДКЛЮЧИТЬ"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#1F6FEB", "#388BFD", 10f)
+        }
+        val btnDisconnect = Button(this).apply {
+            text = "СТОП"
+            textSize = 13f
+            setTextColor(Color.parseColor("#FF7B72"))
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#21262D", "#484F58", 10f)
+        }
+        connBtnRow.addView(btnConnect, LinearLayout.LayoutParams(0, dp(42), 2.2f).apply { rightMargin = dp(8) })
+        connBtnRow.addView(btnDisconnect, LinearLayout.LayoutParams(0, dp(42), 1f))
+        topCard.addView(connBtnRow)
+
+        root.addView(topCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // --- TAB BAR ---
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = makeCardBg("#161B22", "#30363D", 12f)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        fun makeTab(label: String): TextView = TextView(this).apply {
+            text = label
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(10), 0, dp(10))
+        }
+        tabBtnDtc = makeTab("ОШИБКИ (DTC)")
+        tabBtnLive = makeTab("ПАРАМЕТРЫ")
+        tabBtnLog = makeTab("ЛОГ")
+        tabBar.addView(tabBtnDtc, LinearLayout.LayoutParams(0, -2, 1f))
+        tabBar.addView(tabBtnLive, LinearLayout.LayoutParams(0, -2, 1f))
+        tabBar.addView(tabBtnLog, LinearLayout.LayoutParams(0, -2, 0.8f))
+        root.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // --- PAGE 1: DTC CARDS ---
+        pageDtc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val dtcActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnReadDtc = Button(this).apply {
+            text = "СЧИТАТЬ"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#238636", "#2EA043", 10f)
+        }
+        val btnClearDtc = Button(this).apply {
+            text = "СТЕРЕТЬ"
+            textSize = 12f
+            setTextColor(Color.parseColor("#FF7B72"))
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#21262D", "#DA3633", 10f)
+        }
+        val btnCopyDtc = Button(this).apply {
+            text = "КОПИР."
+            textSize = 12f
+            setTextColor(Color.parseColor("#C9D1D9"))
+            background = makeCardBg("#21262D", "#38424D", 10f)
+        }
+        dtcActions.addView(btnReadDtc, LinearLayout.LayoutParams(0, dp(42), 1.2f).apply { rightMargin = dp(6) })
+        dtcActions.addView(btnClearDtc, LinearLayout.LayoutParams(0, dp(42), 1.1f).apply { rightMargin = dp(6) })
+        dtcActions.addView(btnCopyDtc, LinearLayout.LayoutParams(0, dp(42), 0.9f))
+        pageDtc.addView(dtcActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        tvDtcSummary = TextView(this).apply {
+            text = "Нажмите «Считать» для проверки неисправностей"
+            textSize = 12f
+            setTextColor(Color.parseColor("#8B949E"))
+            setPadding(dp(4), 0, dp(4), dp(6))
+        }
+        pageDtc.addView(tvDtcSummary)
+
+        val dtcScroll = ScrollView(this)
+        dtcListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dtcScroll.addView(dtcListContainer)
+        pageDtc.addView(dtcScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(pageDtc, LinearLayout.LayoutParams(-1, 0, 1f))
+        // --- PAGE 2: LIVE DATA 2x2 GRID ---
+        pageLive = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+
+        val grpControlRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnMinus = Button(this).apply {
+            text = "−"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            background = makeCardBg("#21262D", "#38424D", 10f)
+        }
         etGroup = EditText(this).apply {
             setText("001")
             inputType = InputType.TYPE_CLASS_NUMBER
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#2C2C2C"))
+            background = makeCardBg("#161B22", "#388BFD", 10f)
             gravity = Gravity.CENTER
         }
-        val btnReadGroup = Button(this).apply { text = "08 - GROUP" }
-        val btnBasic060 = Button(this).apply { text = "060 TBA" }
-        rowGrp.addView(etGroup, LinearLayout.LayoutParams(160, -2))
-        rowGrp.addView(btnReadGroup, LinearLayout.LayoutParams(0, -2, 1f))
-        rowGrp.addView(btnBasic060, LinearLayout.LayoutParams(-2, -2))
-        root.addView(rowGrp)
-
-        tvCells = (1..4).map { idx ->
-            TextView(this).apply {
-                text = "Field $idx: ---"
-                setTextColor(Color.parseColor("#80CBC4"))
-                setBackgroundColor(Color.parseColor("#263238"))
-                setPadding(16, 12, 16, 12)
-            }.also { root.addView(it) }
+        val btnPlus = Button(this).apply {
+            text = "+"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            background = makeCardBg("#21262D", "#38424D", 10f)
         }
+        btnPollToggle = Button(this).apply {
+            text = "СТАРТ ОПРОСА"
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#1F6FEB", "#388BFD", 10f)
+        }
+        grpControlRow.addView(btnMinus, LinearLayout.LayoutParams(dp(46), dp(44)).apply { rightMargin = dp(6) })
+        grpControlRow.addView(etGroup, LinearLayout.LayoutParams(dp(76), dp(44)).apply { rightMargin = dp(6) })
+        grpControlRow.addView(btnPlus, LinearLayout.LayoutParams(dp(46), dp(44)).apply { rightMargin = dp(8) })
+        grpControlRow.addView(btnPollToggle, LinearLayout.LayoutParams(0, dp(44), 1f))
+        pageLive.addView(grpControlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        // Quick preset chips for 1.8T
+        val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val presets = listOf(
+            Pair("001 ХХ/ОЖ", 1),
+            Pair("003 ДМРВ", 3),
+            Pair("020 Детон", 20),
+            Pair("032 Смесь", 32),
+            Pair("115 Наддув", 115)
+        )
+        for ((title, num) in presets) {
+            val chip = TextView(this).apply {
+                text = title
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#79C0FF"))
+                background = makeCardBg("#161B22", "#30363D", 8f)
+                setPadding(dp(4), dp(7), dp(4), dp(7))
+                setOnClickListener {
+                    etGroup.setText(num.toString().padStart(3, '0'))
+                    if (pollingJob?.isActive == true) {
+                        pollingJob?.cancel()
+                        toggleGroupPolling()
+                    }
+                }
+            }
+            presetRow.addView(chip, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
+        }
+        pageLive.addView(presetRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        // 2x2 Metric Cards
+        val valList = mutableListOf<TextView>()
+        val lblList = mutableListOf<TextView>()
+        for (rowIdx in 0..1) {
+            val gridRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (colIdx in 0..1) {
+                val idx = rowIdx * 2 + colIdx
+                val cellCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER
+                    background = makeCardBg("#161B22", "#263238", 14f)
+                    setPadding(dp(10), dp(14), dp(10), dp(14))
+                }
+                val lbl = TextView(this).apply {
+                    text = "ОКНО ${idx + 1}"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#8B949E"))
+                    gravity = Gravity.CENTER
+                }
+                val vTxt = TextView(this).apply {
+                    text = "---"
+                    textSize = 20f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#58A6FF"))
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                }
+                lblList.add(lbl)
+                valList.add(vTxt)
+                cellCard.addView(lbl)
+                cellCard.addView(vTxt)
+                gridRow.addView(cellCard, LinearLayout.LayoutParams(0, dp(105), 1f).apply {
+                    if (colIdx == 0) rightMargin = dp(8)
+                })
+            }
+            pageLive.addView(gridRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        }
+        tvCellValues = valList
+        tvCellLabels = lblList
+        root.addView(pageLive, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        // --- PAGE 3: TERMINAL LOG ---
+        pageLog = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val btnClearLog = Button(this).apply {
+            text = "ОЧИСТИТЬ ЛОГ"
+            textSize = 12f
+            setTextColor(Color.parseColor("#C9D1D9"))
+            background = makeCardBg("#21262D", "#38424D", 10f)
+        }
+        pageLog.addView(btnClearLog, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(6) })
 
         tvOutput = TextView(this).apply {
-            text = "Ready (CH340 Safe Mode)...\n"
-            setTextColor(Color.parseColor("#00E676"))
-            setBackgroundColor(Color.BLACK)
+            text = "Готов к работе (CH340 Safe Mode)...\n"
+            textSize = 11f
+            setTextColor(Color.parseColor("#3FB950"))
+            background = makeCardBg("#090C10", "#21262D", 12f)
             typeface = Typeface.MONOSPACE
-            setPadding(16, 16, 16, 16)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             movementMethod = ScrollingMovementMethod()
         }
-        root.addView(tvOutput, LinearLayout.LayoutParams(-1, 0, 1f))
+        pageLog.addView(tvOutput, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(pageLog, LinearLayout.LayoutParams(-1, 0, 1f))
 
         setContentView(root)
+        selectTab(0)
 
         val filter = IntentFilter(ACTION_USB_PERMISSION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -185,40 +410,82 @@ class MainActivity : AppCompatActivity() {
             registerReceiver(usbReceiver, filter)
         }
 
+        tabBtnDtc.setOnClickListener { selectTab(0) }
+        tabBtnLive.setOnClickListener { selectTab(1) }
+        tabBtnLog.setOnClickListener { selectTab(2) }
+
         btnConnect.setOnClickListener { requestUsbConnection() }
         btnDisconnect.setOnClickListener { disconnectEcu() }
         btnReadDtc.setOnClickListener { readFaultCodes() }
-        btnClearDtc.setOnClickListener { clearFaultCodes() }
-        btnReadGroup.setOnClickListener { toggleGroupPolling() }
-        btnBasic060.setOnClickListener { runThrottleAdaptation060() }
+        btnClearDtc.setOnClickListener { confirmClearFaultCodes() }
+        btnCopyDtc.setOnClickListener { copyDtcToClipboard() }
+        btnPollToggle.setOnClickListener { toggleGroupPolling() }
+        btnClearLog.setOnClickListener { tvOutput.text = "" }
+
+        btnMinus.setOnClickListener { stepGroup(-1) }
+        btnPlus.setOnClickListener { stepGroup(1) }
     }
 
-        private fun requestUsbConnection() {
+    private fun selectTab(idx: Int) {
+        pageDtc.visibility = if (idx == 0) View.VISIBLE else View.GONE
+        pageLive.visibility = if (idx == 1) View.VISIBLE else View.GONE
+        pageLog.visibility = if (idx == 2) View.VISIBLE else View.GONE
+
+        val tabs = listOf(tabBtnDtc, tabBtnLive, tabBtnLog)
+        for (i in tabs.indices) {
+            if (i == idx) {
+                tabs[i].background = makeCardBg("#1F6FEB", "#388BFD", 9f)
+                tabs[i].setTextColor(Color.WHITE)
+            } else {
+                tabs[i].background = null
+                tabs[i].setTextColor(Color.parseColor("#8B949E"))
+            }
+        }
+    }
+
+    private fun stepGroup(delta: Int) {
+        val cur = (etGroup.text.toString().toIntOrNull() ?: 1) + delta
+        val next = cur.coerceIn(0, 255)
+        etGroup.setText(next.toString().padStart(3, '0'))
+        if (pollingJob?.isActive == true) {
+            pollingJob?.cancel()
+            toggleGroupPolling()
+        }
+    }
+    private fun updateConnectionUi(connected: Boolean, statusText: String, ecuText: String) {
+        scope.launch(Dispatchers.Main) {
+            tvStatus.text = statusText
+            tvStatus.setTextColor(Color.parseColor(if (connected) "#3FB950" else "#FF7B72"))
+            (viewDotStatus.background as? GradientDrawable)?.setColor(
+                Color.parseColor(if (connected) "#3FB950" else "#FF5252")
+            )
+            tvEcuInfo.text = ecuText
+        }
+    }
+
+    private fun requestUsbConnection() {
         try {
             val manager = getSystemService(Context.USB_SERVICE) as UsbManager
             val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(manager)
             if (drivers.isEmpty()) {
-                log("CH340/FTDI not found! Check OTG cable.")
+                log("Адаптер CH340/FTDI не найден! Проверьте OTG.")
+                Toast.makeText(this, "Адаптер не найден", Toast.LENGTH_SHORT).show()
                 return
             }
             val driver = drivers.first()
             if (!manager.hasPermission(driver.device)) {
                 val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
-                val explicitIntent = Intent(ACTION_USB_PERMISSION).apply {
-                    setPackage(packageName)
-                }
                 manager.requestPermission(
                     driver.device,
-                    PendingIntent.getBroadcast(this, 0, explicitIntent, flags)
+                    PendingIntent.getBroadcast(this, 0, Intent(ACTION_USB_PERMISSION), flags)
                 )
             } else {
                 connectUsbAndEcu()
             }
         } catch (e: Exception) {
-            log("USB Req Err: ${e.message}")
+            log("USB Err: ${e.message}")
         }
     }
-
 
     private fun disconnectEcu() {
         pollingJob?.cancel()
@@ -226,15 +493,11 @@ class MainActivity : AppCompatActivity() {
         isConnectedToEcu = false
         activeProtocol = ""
         isBusy.set(false)
-        try {
-            usbPort?.close()
-        } catch (_: Exception) {
-        }
+        try { usbPort?.close() } catch (_: Exception) {}
         usbPort = null
-        tvStatus.text = "USB: Disconnected"
-        tvStatus.setTextColor(Color.parseColor("#FF5252"))
-        tvEcuInfo.text = "ECU: none"
-        log("Disconnected.")
+        btnPollToggle.text = "СТАРТ ОПРОСА"
+        updateConnectionUi(false, "USB: Отключен", "ЭБУ: отключено")
+        log("Соединение закрыто.")
     }
 
     private fun connectUsbAndEcu() {
@@ -250,35 +513,22 @@ class MainActivity : AppCompatActivity() {
         scope.launch(Dispatchers.IO) {
             try {
                 val manager = getSystemService(Context.USB_SERVICE) as UsbManager
-                val driver = UsbSerialProber.getDefaultProber().findAllDrivers(manager).firstOrNull()
-                if (driver == null) {
-                    log("Driver lost.")
-                    return@launch
-                }
-                val connection = manager.openDevice(driver.device)
-                if (connection == null) {
-                    log("Cannot open USB device.")
-                    return@launch
-                }
+                val driver = UsbSerialProber.getDefaultProber().findAllDrivers(manager).firstOrNull() ?: return@launch
+                val connection = manager.openDevice(driver.device) ?: return@launch
 
                 try { usbPort?.close() } catch (_: Exception) {}
                 val port = driver.ports.first()
                 port.open(connection)
                 usbPort = port
 
-                withContext(Dispatchers.Main) {
-                    tvStatus.text = "USB: Connected (${driver.device.productName ?: "CH340"})"
-                    tvStatus.setTextColor(Color.parseColor("#00E676"))
-                }
-
+                updateConnectionUi(true, "USB: Подключен (${driver.device.productName ?: "CH340"})", "Подключение к $moduleName...")
                 log("Init 0x${address.toString(16).uppercase()} ($moduleName)...")
 
-                val sync = performSafe5BaudInit(port, address)
-                log("Sync RX: ${if (sync.isEmpty()) "EMPTY" else sync.toHex()}")
-
+                val sync = performFastOr5BaudInit(port, address)
                 val idx55 = sync.indexOf(0x55.toByte())
                 if (idx55 == -1 || sync.size < idx55 + 3) {
-                    log("No valid 0x55 sync from 0x${address.toString(16)}. Check ignition ON.")
+                    updateConnectionUi(false, "USB: Нет ответа от блока", "Проверьте зажигание и линию K-Line")
+                    log("Блок 0x${address.toString(16).uppercase()} не ответил.")
                     return@launch
                 }
 
@@ -293,72 +543,63 @@ class MainActivity : AppCompatActivity() {
                 port.read(ByteArray(32), 30)
 
                 if (address == 0x01 && (kw2 == 0x8F || kw1 == 0xEF || kw1 == 0xE9)) {
-                    initKwp2000Session(port, address)
+                    initKwp2000Session(port)
                 } else {
                     initKwp1281Session(port, address)
                 }
-
             } catch (e: Exception) {
-                log("Connect Error: ${e.javaClass.simpleName}: ${e.message}")
+                log("Ошибка подключения: ${e.message}")
             }
         }
     }
-    private suspend fun performSafe5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
-        val methods = listOf(
-            "M1: 2400-baud continuous 5-baud",
-            "M2: Hardware Break 5-baud",
-            "M3: KWP2000 Fast Init (DTR=1, RTS=0)",
-            "M4: KWP2000 Fast Init (DTR=1, RTS=1)"
-        )
 
-        for (method in methods) {
-            log("Trying $method...")
+    private suspend fun performFastOr5BaudInit(port: UsbSerialPort, address: Int): ByteArray {
+        val methods = if (address == 0x01) {
+            listOf("M3: FastInit", "M2: Break5Baud")
+        } else {
+            listOf("M2: Break5Baud", "M1: 2400Baud5Baud")
+        }
+        for (m in methods) {
+            log("Пробуждение: $m...")
             val res = when {
-                method.startsWith("M1") -> try5BaudContinuous2400(port, address)
-                method.startsWith("M2") -> try5BaudHardwareBreak(port, address)
-                method.startsWith("M3") -> tryFastInit(port, address, dtr = true, rts = false)
-                else -> tryFastInit(port, address, dtr = true, rts = true)
+                m.startsWith("M3") -> tryFastInit(port, address)
+                m.startsWith("M2") -> try5BaudHardwareBreak(port, address)
+                else -> try5BaudContinuous2400(port, address)
             }
-            if (res.contains(0x55.toByte())) {
-                log("SUCCESS with $method!")
-                return res
-            }
-            delay(350)
+            if (res.contains(0x55.toByte())) return res
+            delay(250)
         }
         return byteArrayOf()
     }
-    private suspend fun try5BaudContinuous2400(port: UsbSerialPort, address: Int): ByteArray {
-        try {
-            port.dtr = true
-            port.rts = false
-        } catch (_: Exception) {}
 
+    private suspend fun tryFastInit(port: UsbSerialPort, address: Int): ByteArray {
+        if (address != 0x01) return byteArrayOf()
+        try { port.dtr = true; port.rts = false } catch (_: Exception) {}
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         delay(300)
         port.read(ByteArray(256), 10)
 
-        // At 2400 baud, 1 byte = 4.16ms. Feeding 3 bytes of 0x00 every 10ms holds K-Line solidly LOW.
         port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        val bits = IntArray(10)
-        bits.set(0, 0)
-        for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
-        bits.set(9, 1)
-
-        val chunk = byteArrayOf(0x00, 0x00, 0x00)
-        for (bitIdx in 0..9) {
-            val tEnd = System.currentTimeMillis() + 200
-            if (bits.get(bitIdx) == 0) {
-                while (System.currentTimeMillis() < tEnd) {
-                    port.write(chunk, 30)
-                    delay(10)
-                }
-            } else {
-                delay(200)
-            }
-        }
-
+        port.write(ByteArray(6) { 0x00 }, 50)
+        delay(25)
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        return waitForSync55(port, 700)
+        delay(25)
+        port.read(ByteArray(128), 5)
+
+        val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
+        port.write(fastStart, 100)
+        delay(60)
+
+        val buf = ByteArray(64)
+        val total = mutableListOf<Byte>()
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 400) {
+            val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
+            if (r > 0) {
+                for (i in 0 until r) total.add(buf[i])
+            } else if (total.size > fastStart.size) break
+        }
+        return if (total.contains(0xC1.toByte())) byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte()) else byteArrayOf()
     }
 
     private suspend fun try5BaudHardwareBreak(port: UsbSerialPort, address: Int): ByteArray {
@@ -374,60 +615,41 @@ class MainActivity : AppCompatActivity() {
             for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
             bits.set(9, 1)
 
-            for (bitIdx in 0..9) {
-                val isLow = (bits.get(bitIdx) == 0)
-                port.setBreak(isLow)
+            for (b in 0..9) {
+                port.setBreak(bits.get(b) == 0)
                 delay(200)
             }
             port.setBreak(false)
             waitForSync55(port, 700)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             try { port.setBreak(false) } catch (_: Exception) {}
-            log("M2 skip: ${e.javaClass.simpleName}")
             byteArrayOf()
         }
     }
 
-    private suspend fun tryFastInit(port: UsbSerialPort, address: Int, dtr: Boolean, rts: Boolean): ByteArray {
-        if (address != 0x01) return byteArrayOf()
-        try {
-            port.dtr = dtr
-            port.rts = rts
-        } catch (_: Exception) {}
-
+    private suspend fun try5BaudContinuous2400(port: UsbSerialPort, address: Int): ByteArray {
+        try { port.dtr = true; port.rts = false } catch (_: Exception) {}
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         delay(300)
-        port.read(ByteArray(256), 10)
-
-        // 25ms LOW at 2400 baud (6 bytes of 0x00 = 25.0ms)
         port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        port.write(ByteArray(6) { 0x00 }, 50)
-        delay(25)
 
-        // 25ms HIGH at 10400 baud
+        val bits = IntArray(10)
+        bits.set(0, 0)
+        for (i in 0..7) bits.set(i + 1, (address shr i) and 1)
+        bits.set(9, 1)
+
+        val chunk = byteArrayOf(0x00, 0x00, 0x00)
+        for (b in 0..9) {
+            val tEnd = System.currentTimeMillis() + 200
+            if (bits.get(b) == 0) {
+                while (System.currentTimeMillis() < tEnd) {
+                    port.write(chunk, 30)
+                    delay(10)
+                }
+            } else delay(200)
+        }
         port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-        delay(25)
-        port.read(ByteArray(128), 5)
-
-        val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
-        port.write(fastStart, 100)
-        delay(60)
-
-        val fastBuf = ByteArray(64)
-        val fastTotal = mutableListOf<Byte>()
-        val t0 = System.currentTimeMillis()
-        while (System.currentTimeMillis() - t0 < 400) {
-            val r = try { port.read(fastBuf, 40) } catch (_: Exception) { 0 }
-            if (r > 0) {
-                for (i in 0 until r) fastTotal.add(fastBuf[i])
-            } else if (fastTotal.size > fastStart.size) break
-        }
-        log("FastInit RX: ${fastTotal.toByteArray().toHex()}")
-        return if (fastTotal.contains(0xC1.toByte())) {
-            byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte())
-        } else {
-            byteArrayOf()
-        }
+        return waitForSync55(port, 700)
     }
 
     private suspend fun waitForSync55(port: UsbSerialPort, timeoutMs: Int): ByteArray {
@@ -442,31 +664,25 @@ class MainActivity : AppCompatActivity() {
                 if (idx55 != -1 && collected.size >= idx55 + 3) break
             }
         }
-        val arr = collected.toByteArray()
-        if (arr.isNotEmpty()) log("Probe RX: ${arr.toHex()}")
-        return arr
+        return collected.toByteArray()
     }
-    // ==================== KWP2000 (1.8T AWM Engine) ====================
 
-    private suspend fun initKwp2000Session(port: UsbSerialPort, address: Int) {
-        val buf = ByteArray(32)
-        val n = try { port.read(buf, 150) } catch (_: Exception) { 0 }
-        val invAddr = if (n > 0) buf.copyOf(n).toHex() else "none"
-        log("KWP2000 InvAddr RX: $invAddr")
-
-        delay(50)
-        val startResp = sendKwp2000Payload(byteArrayOf(0x10, 0x89.toByte()))
-        log("StartSession RX: ${startResp.toHex()}")
-
+    private suspend fun initKwp2000Session(port: UsbSerialPort) {
+        try { port.read(ByteArray(32), 120) } catch (_: Exception) {}
+        delay(40)
+        sendKwp2000Payload(byteArrayOf(0x10, 0x89.toByte()))
         activeProtocol = "KWP2000"
         isConnectedToEcu = true
 
         val idResp = sendKwp2000Payload(byteArrayOf(0x1A, 0x9B.toByte()))
-        val ascii = extractPrintableAscii(idResp)
-        withContext(Dispatchers.Main) {
-            tvEcuInfo.text = "ECU (KWP2000): ${ascii.ifEmpty { "Connected 0x01" }}"
-        }
-        log("Connected KWP2000! ID: $ascii")
+        val idx5A = idResp.indexOf(0x5A.toByte())
+        val ascii = if (idx5A != -1 && idResp.size > idx5A + 2) {
+            extractPrintableAscii(idResp.sliceArray((idx5A + 2) until idResp.size))
+        } else extractPrintableAscii(idResp)
+
+        val ecuTitle = ascii.ifEmpty { "1.8T AWM (KWP2000)" }
+        updateConnectionUi(true, "Связь: KWP2000 Активна", "ЭБУ: $ecuTitle")
+        log("Подключено KWP2000: $ecuTitle")
 
         keepAliveJob = scope.launch(Dispatchers.IO) {
             while (isActive && isConnectedToEcu) {
@@ -480,38 +696,6 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
         val port = usbPort ?: return byteArrayOf()
-        while (!isBusy.compareAndSet(false, true)) {
-            delay(10)
-        }
-        return try {
-            val hdr = byteArrayOf((0x80 or payload.size).toByte(), 0x10, 0xF1.toByte()) + payload
-            val cs = (hdr.sumOf { it.toInt() and 0xFF } and 0xFF).toByte()
-            val packet = hdr + cs
-
-            port.read(ByteArray(128), 5)
-            port.write(packet, 150)
-            delay(35)
-
-            val buf = ByteArray(256)
-            val total = mutableListOf<Byte>()
-            val start = System.currentTimeMillis()
-            while (System.currentTimeMillis() - start < 400) {
-                val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
-                if (r > 0) {
-                    for (i in 0 until r) total.add(buf[i])
-                } else if (total.size > packet.size + 3) {
-                    break
-                }
-            }
-            stripEcho(packet, total.toByteArray())
-        } catch (e: Exception) {
-            byteArrayOf()
-        } finally {
-            isBusy.set(false)
-        }
-    }
-        // ==================== KWP1281 (AT, ABS, Airbags, Instruments, Comfort) ====================
-
     private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
         activeProtocol = "KWP1281"
         isConnectedToEcu = true
@@ -520,26 +704,18 @@ class MainActivity : AppCompatActivity() {
         val infoParts = mutableListOf<String>()
         for (attempt in 0 until 8) {
             val block = readKwp1281Block(port) ?: break
-            val title = block.first
-            val data = block.second
-            if (title == 0x09) {
-                break
-            } else if (title == 0xF6 || title == 0x00) {
-                val text = extractPrintableAscii(data)
-                if (text.isNotEmpty()) {
-                    infoParts.add(text)
-                    log("ID Block: $text")
-                }
+            if (block.first == 0x09) break
+            if (block.first == 0xF6 || block.first == 0x00) {
+                val text = extractPrintableAscii(block.second)
+                if (text.isNotEmpty()) infoParts.add(text)
             }
             delay(15)
             sendKwp1281Block(port, 0x09, byteArrayOf())
         }
 
-        val fullId = infoParts.joinToString(" | ").ifEmpty { "Module 0x${address.toString(16).uppercase()}" }
-        withContext(Dispatchers.Main) {
-            tvEcuInfo.text = "ECU (KWP1281): $fullId"
-        }
-        log("Connected KWP1281!")
+        val fullId = infoParts.joinToString(" | ").ifEmpty { "Блок 0x${address.toString(16).uppercase()}" }
+        updateConnectionUi(true, "Связь: KWP1281 Активна", "ЭБУ: $fullId")
+        log("Подключено KWP1281: $fullId")
 
         keepAliveJob = scope.launch(Dispatchers.IO) {
             while (isActive && isConnectedToEcu) {
@@ -586,7 +762,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             true
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }
@@ -595,7 +771,6 @@ class MainActivity : AppCompatActivity() {
         return try {
             val raw = mutableListOf<Byte>()
             val buf = ByteArray(16)
-
             var blockLen = -1
             val start = System.currentTimeMillis()
             while (System.currentTimeMillis() - start < 500) {
@@ -618,61 +793,99 @@ class MainActivity : AppCompatActivity() {
                     if (blockLen != -1 && raw.size >= blockLen + 1) break
                 }
             }
-
             if (raw.size < 4) return null
             kwp1281Seq = ((raw.get(1).toInt() and 0xFF) + 1) and 0xFF
             val title = raw.get(2).toInt() and 0xFF
             val payload = if (raw.size > 4) raw.subList(3, raw.size - 1).toByteArray() else byteArrayOf()
             Pair(title, payload)
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
-    // ==================== DTC & MEASURING BLOCKS ====================
+    private fun renderDtcCards(items: List<Triple<String, Boolean, String>>) {
+        scope.launch(Dispatchers.Main) {
+            val d = resources.displayMetrics.density
+            fun dp(v: Int) = (v * d).toInt()
+            dtcListContainer.removeAllViews()
 
-     private fun readFaultCodes() {
+            if (items.isEmpty()) {
+                tvDtcSummary.text = "Ошибок не обнаружено (0 DTC)"
+                lastDtcReport = "Ошибок нет"
+                val okCard = TextView(this@MainActivity).apply {
+                    text = "✓ Неисправностей в памяти блока нет"
+                    textSize = 14f
+                    setTextColor(Color.parseColor("#3FB950"))
+                    background = makeCardBg("#161B22", "#2EA043", 12f)
+                    setPadding(dp(14), dp(14), dp(14), dp(14))
+                }
+                dtcListContainer.addView(okCard)
+                return@launch
+            }
+
+            tvDtcSummary.text = "Найдено ошибок: ${items.size}"
+            val reportLines = mutableListOf<String>()
+            for ((code, isActiveErr, desc) in items) {
+                val badge = if (isActiveErr) "АКТИВНАЯ" else "СПОРАДИЧЕСКАЯ"
+                reportLines.add("$code [$badge] — $desc")
+
+                val card = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeCardBg("#161B22", if (isActiveErr) "#DA3633" else "#D29922", 12f)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                val head = TextView(this@MainActivity).apply {
+                    text = "$code  •  $badge"
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (isActiveErr) "#FF7B72" else "#E3B341"))
+                }
+                val body = TextView(this@MainActivity).apply {
+                    text = desc
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#E6EDF3"))
+                    setPadding(0, dp(4), 0, 0)
+                }
+                card.addView(head)
+                card.addView(body)
+                dtcListContainer.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            }
+            lastDtcReport = reportLines.joinToString("\n")
+        }
+    }
+    private fun readFaultCodes() {
         if (!isConnectedToEcu) {
-            log("Press Connect first!")
+            Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
             return
         }
         pollingJob?.cancel()
+        btnPollToggle.text = "СТАРТ ОПРОСА"
         scope.launch(Dispatchers.IO) {
+            val found = mutableListOf<Triple<String, Boolean, String>>()
             if (activeProtocol == "KWP2000") {
-                log("Reading KWP2000 DTCs...")
                 val resp = sendKwp2000Payload(byteArrayOf(0x18, 0x00, 0xFF.toByte(), 0x00))
                 val idx = resp.indexOf(0x58.toByte())
                 if (idx != -1 && resp.size > idx + 1) {
                     val count = resp[idx + 1].toInt() and 0xFF
-                    if (count == 0) {
-                        log("0 DTCs found. No errors!")
-                    } else {
-                        log("Found $count DTC(s):")
-                        var pos = idx + 2
-                        for (i in 0 until count) {
-                            if (pos + 2 < resp.size) {
-                                val hi = resp[pos].toInt() and 0xFF
-                                val lo = resp[pos + 1].toInt() and 0xFF
-                                val st = resp[pos + 2].toInt() and 0xFF
-                                val pCode = formatObdPCode(hi, lo)
-                                val isInterm = ((st and 0x04) != 0) || ((st and 0x80) != 0 && (st and 0x01) == 0)
-                                val flag = if (isInterm) "[Interm]" else "[Active]"
-                                val desc = vagDtcDict[pCode] ?: "VAG Powertrain DTC"
-                                log("- $pCode $flag (st:%02X): $desc".format(st))
-                                pos += 3
-                            }
+                    var pos = idx + 2
+                    for (i in 0 until count) {
+                        if (pos + 2 < resp.size) {
+                            val hi = resp[pos].toInt() and 0xFF
+                            val lo = resp[pos + 1].toInt() and 0xFF
+                            val st = resp[pos + 2].toInt() and 0xFF
+                            val pCode = formatObdPCode(hi, lo)
+                            val isInterm = ((st and 0x04) != 0) || ((st and 0x80) != 0 && (st and 0x01) == 0)
+                            found.add(Triple(pCode, !isInterm, vagDtcDict[pCode] ?: "Ошибка VAG (статус %02X)".format(st)))
+                            pos += 3
                         }
                     }
-                } else {
-                    log("No 0x58 response: ${resp.toHex()}")
+                    renderDtcCards(found)
                 }
             } else if (activeProtocol == "KWP1281") {
                 val port = usbPort ?: return@launch
                 while (!isBusy.compareAndSet(false, true)) delay(10)
                 try {
-                    log("Reading KWP1281 DTCs...")
                     sendKwp1281Block(port, 0x07, byteArrayOf())
-                    var foundAny = false
                     for (i in 0 until 10) {
                         val block = readKwp1281Block(port) ?: break
                         if (block.first == 0x09) break
@@ -682,13 +895,10 @@ class MainActivity : AppCompatActivity() {
                             while (p + 2 < d.size) {
                                 val code = ((d[p].toInt() and 0xFF) shl 8) or (d[p + 1].toInt() and 0xFF)
                                 val st = d[p + 2].toInt() and 0xFF
-                                if (code == 0xFFFF) {
-                                    log("0 DTCs found.")
-                                } else {
-                                    foundAny = true
+                                if (code != 0xFFFF) {
                                     val cStr = code.toString().padStart(5, '0')
-                                    val flag = if ((st and 0x80) != 0) "[Interm]" else "[Static]"
-                                    log("- $cStr $flag: ${vagDtcDict[cStr] ?: "VAG DTC"}")
+                                    val isInterm = (st and 0x80) != 0
+                                    found.add(Triple(cStr, !isInterm, vagDtcDict[cStr] ?: "Ошибка VAG KWP1281"))
                                 }
                                 p += 3
                             }
@@ -696,7 +906,7 @@ class MainActivity : AppCompatActivity() {
                         delay(15)
                         sendKwp1281Block(port, 0x09, byteArrayOf())
                     }
-                    if (!foundAny) log("DTC check finished.")
+                    renderDtcCards(found)
                 } finally {
                     isBusy.set(false)
                 }
@@ -705,29 +915,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun formatObdPCode(hi: Int, lo: Int): String {
-        val prefix = when ((hi shr 6) and 0x03) {
-            0 -> "P"
-            1 -> "C"
-            2 -> "B"
-            else -> "U"
+        val prefix = when ((hi shr 6) and 0x03) { 0 -> "P"; 1 -> "C"; 2 -> "B"; else -> "U" }
+        return String.format(Locale.US, "%s%d%X%X%X", prefix, (hi shr 4) and 0x03, hi and 0x0F, (lo shr 4) and 0x0F, lo and 0x0F)
+    }
+
+    private fun confirmClearFaultCodes() {
+        if (!isConnectedToEcu) {
+            Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
+            return
         }
-        val d1 = (hi shr 4) and 0x03
-        val d2 = hi and 0x0F
-        val d3 = (lo shr 4) and 0x0F
-        val d4 = lo and 0x0F
-        return String.format(Locale.US, "%s%d%X%X%X", prefix, d1, d2, d3, d4)
+        AlertDialog.Builder(this)
+            .setTitle("Сброс ошибок")
+            .setMessage("Очистить память неисправностей выбранного блока? (Рекомендуется заглушить двигатель при включённом зажигании)")
+            .setPositiveButton("Стереть") { _, _ -> clearFaultCodes() }
+            .setNegativeButton("Отмена", null)
+            .show()
     }
 
     private fun clearFaultCodes() {
-        if (!isConnectedToEcu) {
-            log("Press Connect first!")
-            return
-        }
         pollingJob?.cancel()
+        btnPollToggle.text = "СТАРТ ОПРОСА"
         scope.launch(Dispatchers.IO) {
             if (activeProtocol == "KWP2000") {
                 var resp = sendKwp2000Payload(byteArrayOf(0x14, 0xFF.toByte(), 0x00))
-                // If ECU replies 7F 14 78 (ResponsePending), wait and read final 0x54 confirmation
                 if (resp.contains(0x78.toByte()) && !resp.contains(0x54.toByte())) {
                     delay(250)
                     val extra = ByteArray(64)
@@ -735,17 +945,19 @@ class MainActivity : AppCompatActivity() {
                     if (n > 0) resp += extra.copyOf(n)
                 }
                 if (resp.contains(0x54.toByte())) {
-                    log("KWP2000 DTCs cleared!")
-                } else {
-                    log("Clear resp (try ignition ON, engine OFF): ${resp.toHex()}")
-                }
+                    log("Ошибки KWP2000 успешно удалены!")
+                    readFaultCodes()
+                } else log("Ответ сброса: ${resp.toHex()}")
             } else if (activeProtocol == "KWP1281") {
                 val port = usbPort ?: return@launch
                 while (!isBusy.compareAndSet(false, true)) delay(10)
                 try {
                     sendKwp1281Block(port, 0x05, byteArrayOf())
                     val resp = readKwp1281Block(port)
-                    log(if (resp?.first == 0x09) "KWP1281 DTCs cleared!" else "Clear resp: ${resp?.first}")
+                    if (resp?.first == 0x09) {
+                        log("Ошибки KWP1281 удалены!")
+                        renderDtcCards(emptyList())
+                    }
                 } finally {
                     isBusy.set(false)
                 }
@@ -753,20 +965,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun copyDtcToClipboard() {
+        if (lastDtcReport.isEmpty()) return
+        val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cb.setPrimaryClip(ClipData.newPlainText("VAG DTC", lastDtcReport))
+        Toast.makeText(this, "Ошибки скопированы", Toast.LENGTH_SHORT).show()
+    }
 
     private fun toggleGroupPolling() {
         if (pollingJob?.isActive == true) {
             pollingJob?.cancel()
-            log("Group polling stopped.")
+            btnPollToggle.text = "СТАРТ ОПРОСА"
             return
         }
         if (!isConnectedToEcu) {
-            log("Connect first!")
+            Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
             return
         }
         val g = (etGroup.text.toString().toIntOrNull() ?: 1).coerceIn(0, 255)
-        log("Polling Group ${g.toString().padStart(3, '0')}...")
-
+        btnPollToggle.text = "СТОП ОПРОСА"
         pollingJob = scope.launch(Dispatchers.IO) {
             while (isActive && isConnectedToEcu) {
                 if (activeProtocol == "KWP2000") {
@@ -782,9 +999,7 @@ class MainActivity : AppCompatActivity() {
                         try {
                             sendKwp1281Block(port, 0x29, byteArrayOf(g.toByte()))
                             val block = readKwp1281Block(port)
-                            if (block != null && block.first == 0xE7) {
-                                parseVagTriplets(block.second)
-                            }
+                            if (block != null && block.first == 0xE7) parseVagTriplets(block.second)
                         } finally {
                             isBusy.set(false)
                         }
@@ -796,115 +1011,46 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun parseVagTriplets(data: ByteArray) {
-        val cells = Array(4) { "---" }
+        val vals = Array(4) { "---" }
+        val lbls = Array(4) { i -> "ОКНО ${i + 1}" }
         for (i in 0 until 4) {
             val off = i * 3
             if (off + 2 < data.size) {
                 val f = data[off].toInt() and 0xFF
                 val a = data[off + 1].toInt() and 0xFF
                 val b = data[off + 2].toInt() and 0xFF
-                cells[i] = decodeVagFormula(f, a, b)
+                val decoded = decodeVagFormula(f, a, b)
+                vals[i] = decoded.first
+                lbls[i] = decoded.second
             }
         }
         withContext(Dispatchers.Main) {
-            for (i in 0..3) tvCells[i].text = "Field ${i + 1}: ${cells[i]}"
+            for (i in 0..3) {
+                tvCellValues[i].text = vals[i]
+                tvCellLabels[i].text = lbls[i]
+            }
         }
     }
 
-    private fun decodeVagFormula(f: Int, a: Int, b: Int): String {
+    private fun decodeVagFormula(f: Int, a: Int, b: Int): Pair<String, String> {
         return when (f) {
-            0x01 -> String.format(Locale.US, "%.0f RPM", a * b * 0.2)
-            0x02 -> String.format(Locale.US, "%.1f %%", a * b * 0.002)
-            0x03 -> String.format(Locale.US, "%.1f deg", a * b * 0.002)
-            0x04 -> String.format(Locale.US, "%.1f ATDC", (b - 127) * a * 0.01)
-            0x05 -> String.format(Locale.US, "%.1f C", a * (b - 100) * 0.1)
-            0x06 -> String.format(Locale.US, "%.2f V", a * b * 0.001)
-            0x07 -> String.format(Locale.US, "%.0f km/h", a * b * 0.01)
-            0x08 -> String.format(Locale.US, "%.1f", a * b * 0.1)
-            0x09 -> String.format(Locale.US, "%.1f deg", (b - 127) * a * 0.02)
-            0x0B -> String.format(Locale.US, "%.4f", a * (b - 128) * 0.0001 + 1.0)
-            0x0D -> String.format(Locale.US, "%.2f mm", (b - 127) * a * 0.001)
-            0x0E -> String.format(Locale.US, "%.1f bar", a * b * 0.005)
-            0x0F -> String.format(Locale.US, "%.2f ms", a * b * 0.01)
-            0x10 -> b.toString(2).padStart(8, '0')
-            0x12 -> String.format(Locale.US, "%.0f mbar", a * b * 0.04)
-            0x13 -> String.format(Locale.US, "%.1f l", a * b * 0.01)
-            0x14 -> String.format(Locale.US, "%.1f %%", a * (b - 128) * 0.01)
-            0x15 -> String.format(Locale.US, "%.2f V", a * b * 0.001)
-            0x16 -> String.format(Locale.US, "%.2f ms", a * b * 0.001)
-            0x17 -> String.format(Locale.US, "%.1f %%", a * b * 0.0039)
-            0x18 -> String.format(Locale.US, "%.2f A", a * b * 0.001)
-            0x19 -> String.format(Locale.US, "%.2f g/s", (b * 1.421) + (a / 182.0))
-            0x1A -> String.format(Locale.US, "%.1f C", (b - a).toDouble())
-            0x1B -> String.format(Locale.US, "%.1f BTDC", (b - 128) * a * 0.01)
-            0x1E -> String.format(Locale.US, "%.1f deg", a * b * 0.002)
-            0x21 -> String.format(Locale.US, "%.1f %%", if (a == 0) b * 1.0 else (b * 100.0) / a)
-            0x22 -> String.format(Locale.US, "%.1f kW", (b - 128) * a * 0.01)
-            0x25 -> "State: $b"
-            0x2B -> String.format(Locale.US, "%.2f V", a * b * 0.0001)
-            0x31 -> String.format(Locale.US, "%.1f mg/str", a * b * 0.025)
-            0x33 -> String.format(Locale.US, "%.1f mg/str", (b - 128) * a * 0.004)
-            0x36 -> ((a shl 8) or b).toString()
-            0x3B -> String.format(Locale.US, "%.3f", (a * 256 + b) / 32768.0)
-            0x3E -> String.format(Locale.US, "%.2f S", a * b * 0.256)
-            0x40 -> "${a + b} Ohm"
-            0x41 -> String.format(Locale.US, "%.1f mm", (b - 127) * a * 0.01)
-            0x42 -> String.format(Locale.US, "%.2f V", a * b * 0.0005)
-            0x43 -> String.format(Locale.US, "%.1f deg", (a * 640) + (b * 2.5) - 900.0)
-            else -> "F:%02X A:$a B:$b".format(f)
-        }
-    }
-
-    private fun runThrottleAdaptation060() {
-        if (!isConnectedToEcu) {
-            log("Connect first!")
-            return
-        }
-        pollingJob?.cancel()
-        scope.launch(Dispatchers.IO) {
-            if (activeProtocol == "KWP2000") {
-                val resp = sendKwp2000Payload(byteArrayOf(0x31, 0x60, 0x00))
-                log("TBA 060 resp: ${resp.toHex()}")
-            } else {
-                log("TBA 060 supported on Engine (01) first.")
-            }
-        }
-    }
-
-    private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
-        if (received.size <= sent.size) return byteArrayOf()
-        var matches = true
-        for (i in sent.indices) {
-            if (sent[i] != received[i]) {
-                matches = false
-                break
-            }
-        }
-        return if (matches) received.sliceArray(sent.size until received.size) else received
-    }
-
-    private fun extractPrintableAscii(bytes: ByteArray): String {
-        val sb = StringBuilder()
-        for (b in bytes) {
-            val c = b.toInt() and 0xFF
-            if (c in 32..126) sb.append(c.toChar())
-        }
-        return sb.toString().trim()
-    }
-
-    private fun log(msg: String) {
-        scope.launch(Dispatchers.Main) {
-            tvOutput.append("$msg\n")
-        }
-    }
-
-    private fun ByteArray.toHex(): String = joinToString(" ") { "%02X".format(it) }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        pollingJob?.cancel()
-        keepAliveJob?.cancel()
-        try { usbPort?.close() } catch (_: Exception) {}
-        try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
-    }
-}
+            0x01 -> Pair(String.format(Locale.US, "%.0f RPM", a * b * 0.2), "ОБОРОТЫ")
+            0x02 -> Pair(String.format(Locale.US, "%.1f %%", a * b * 0.002), "НАГРУЗКА")
+            0x03 -> Pair(String.format(Locale.US, "%.1f °", a * b * 0.002), "УГОЛ / ДРОССЕЛЬ")
+            0x04 -> Pair(String.format(Locale.US, "%.1f ATDC", (b - 127) * a * 0.01), "УОЗ")
+            0x05 -> Pair(String.format(Locale.US, "%.1f °C", a * (b - 100) * 0.1), "ТЕМПЕРАТУРА")
+            0x06 -> Pair(String.format(Locale.US, "%.2f V", a * b * 0.001), "НАПРЯЖЕНИЕ")
+            0x07 -> Pair(String.format(Locale.US, "%.0f км/ч", a * b * 0.01), "СКОРОСТЬ")
+            0x08 -> Pair(String.format(Locale.US, "%.1f", a * b * 0.1), "ЗНАЧЕНИЕ")
+            0x09 -> Pair(String.format(Locale.US, "%.1f °", (b - 127) * a * 0.02), "УГОЛ")
+            0x0B -> Pair(String.format(Locale.US, "%.3f", a * (b - 128) * 0.0001 + 1.0), "ЛЯМБДА")
+            0x0E -> Pair(String.format(Locale.US, "%.2f бар", a * b * 0.005), "ДАВЛЕНИЕ")
+            0x0F -> Pair(String.format(Locale.US, "%.2f мс", a * b * 0.01), "ВРЕМЯ ВПРЫСКА")
+            0x10 -> Pair(b.toString(2).padStart(8, '0'), "БИТОВЫЕ ФЛАГИ")
+            0x12 -> Pair(String.format(Locale.US, "%.0f мбар", a * b * 0.04), "НАДДУВ")
+            0x14 -> Pair(String.format(Locale.US, "%.1f %%", a * (b - 128) * 0.01), "КОРРЕКЦИЯ")
+            0x15 -> Pair(String.format(Locale.US, "%.2f V", a * b * 0.001), "НАПРЯЖЕНИЕ")
+            0x16 -> Pair(String.format(Locale.US, "%.2f мс", a * b * 0.001), "ВРЕМЯ")
+            0x17 -> Pair(String.format(Locale.US, "%.1f %%", a * b * 0.0039), "СКВАЖНОСТЬ")
+            0x19 -> Pair(String.format(Locale.US, "%.2f г/с", (b * 1.421) + (a / 182.0)), "РАСХОД ВОЗДУХА")
+            0x1B -> Pair(String.format(Locale.US, "%.1f BTDC", (b - 128) * a * 0.01), "УОЗ")
