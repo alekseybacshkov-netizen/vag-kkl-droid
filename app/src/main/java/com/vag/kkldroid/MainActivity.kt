@@ -135,7 +135,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(14), dp(14), dp(14), dp(14))
         }
 
-        // --- TOP CONNECTION CARD ---
         val topCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = makeCardBg("#161B22", "#30363D", 16f)
@@ -199,7 +198,6 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(topCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        // --- TAB BAR ---
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = makeCardBg("#161B22", "#30363D", 12f)
@@ -220,7 +218,6 @@ class MainActivity : AppCompatActivity() {
         tabBar.addView(tabBtnLog, LinearLayout.LayoutParams(0, -2, 0.8f))
         root.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        // --- PAGE 1: DTC CARDS ---
         pageDtc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val dtcActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val btnReadDtc = Button(this).apply {
@@ -261,8 +258,7 @@ class MainActivity : AppCompatActivity() {
         dtcScroll.addView(dtcListContainer)
         pageDtc.addView(dtcScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(pageDtc, LinearLayout.LayoutParams(-1, 0, 1f))
-        // --- PAGE 2: LIVE DATA 2x2 GRID ---
-        pageLive = LinearLayout(this).apply {
+                pageLive = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
@@ -305,7 +301,6 @@ class MainActivity : AppCompatActivity() {
         grpControlRow.addView(btnPollToggle, LinearLayout.LayoutParams(0, dp(44), 1f))
         pageLive.addView(grpControlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        // Quick preset chips for 1.8T
         val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val presets = listOf(
             Pair("001 ХХ/ОЖ", 1),
@@ -334,7 +329,6 @@ class MainActivity : AppCompatActivity() {
         }
         pageLive.addView(presetRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        // 2x2 Metric Cards
         val valList = mutableListOf<TextView>()
         val lblList = mutableListOf<TextView>()
         for (rowIdx in 0..1) {
@@ -375,7 +369,6 @@ class MainActivity : AppCompatActivity() {
         tvCellLabels = lblList
         root.addView(pageLive, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        // --- PAGE 3: TERMINAL LOG ---
         pageLog = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -452,7 +445,7 @@ class MainActivity : AppCompatActivity() {
             toggleGroupPolling()
         }
     }
-    private fun updateConnectionUi(connected: Boolean, statusText: String, ecuText: String) {
+        private fun updateConnectionUi(connected: Boolean, statusText: String, ecuText: String) {
         scope.launch(Dispatchers.Main) {
             tvStatus.text = statusText
             tvStatus.setTextColor(Color.parseColor(if (connected) "#3FB950" else "#FF7B72"))
@@ -696,7 +689,8 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
         val port = usbPort ?: return byteArrayOf()
-    private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
+        while (!isBusy.compareAndSet(false, true)) delay(10)
+            private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
         activeProtocol = "KWP1281"
         isConnectedToEcu = true
         kwp1281Seq = 0x01
@@ -853,7 +847,7 @@ class MainActivity : AppCompatActivity() {
             lastDtcReport = reportLines.joinToString("\n")
         }
     }
-    private fun readFaultCodes() {
+        private fun readFaultCodes() {
         if (!isConnectedToEcu) {
             Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
             return
