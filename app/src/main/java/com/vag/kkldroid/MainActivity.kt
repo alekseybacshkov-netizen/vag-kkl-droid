@@ -1233,7 +1233,197 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-        private fun decodeVagFormula(f: Int, a: Int, b: Int): Pair<String, String> {
+    private fun decodeVagFormula(f: Int, a: Int, b: Int): Pair<String, String> {
         return when (f) {
-            0x01 -> Pair(String.format(Locale.US,
-                                       
+            0x01 -> Pair(String.format(Locale.US, "%.0f RPM", a * b * 0.2), "ОБОРОТЫ")
+            0x02 -> Pair(String.format(Locale.US, "%.1f %%", a * b * 0.002), "НАГРУЗКА")
+            0x03 -> Pair(String.format(Locale.US, "%.1f °", a * b * 0.002), "УГОЛ / ДРОССЕЛЬ")
+            0x04 -> Pair(String.format(Locale.US, "%.1f ATDC", (b - 127) * a * 0.01), "УОЗ")
+            0x05 -> Pair(String.format(Locale.US, "%.1f °C", a * (b - 100) * 0.1), "ТЕМПЕРАТУРА")
+            0x06 -> Pair(String.format(Locale.US, "%.2f V", a * b * 0.001), "НАПРЯЖЕНИЕ")
+            0x07 -> Pair(String.format(Locale.US, "%.0f км/ч", a * b * 0.01), "СКОРОСТЬ")
+            0x08 -> Pair(String.format(Locale.US, "%.1f", a * b * 0.1), "ЗНАЧЕНИЕ")
+            0x09 -> Pair(String.format(Locale.US, "%.1f °", (b - 127) * a * 0.02), "УГОЛ")
+            0x0B -> Pair(String.format(Locale.US, "%.3f", a * (b - 128) * 0.0001 + 1.0), "ЛЯМБДА")
+            0x0E -> Pair(String.format(Locale.US, "%.2f бар", a * b * 0.005), "ДАВЛЕНИЕ")
+            0x0F -> Pair(String.format(Locale.US, "%.2f мс", a * b * 0.01), "ВРЕМЯ ВПРЫСКА")
+            0x10 -> Pair(b.toString(2).padStart(8, '0'), "БИТОВЫЕ ФЛАГИ")
+            0x12 -> Pair(String.format(Locale.US, "%.0f мбар", a * b * 0.04), "НАДДУВ")
+            0x14 -> Pair(String.format(Locale.US, "%.1f %%", a * (b - 128) * 0.01), "КОРРЕКЦИЯ")
+            0x15 -> Pair(String.format(Locale.US, "%.2f V", a * b * 0.001), "НАПРЯЖЕНИЕ")
+            0x16 -> Pair(String.format(Locale.US, "%.2f мс", a * b * 0.001), "ВРЕМЯ")
+            0x17 -> Pair(String.format(Locale.US, "%.1f %%", a * b * 0.0039), "СКВАЖНОСТЬ")
+            0x19 -> Pair(String.format(Locale.US, "%.2f г/с", (b * 1.421) + (a / 182.0)), "РАСХОД ВОЗДУХА")
+            0x1B -> Pair(String.format(Locale.US, "%.1f BTDC", (b - 128) * a * 0.01), "УОЗ")
+            0x21 -> Pair(String.format(Locale.US, "%.1f %%", if (a == 0) b * 1.0 else (b * 100.0) / a), "ПРОЦЕНТ")
+            0x25 -> Pair("Код: $b", "СОСТОЯНИЕ")
+            0x36 -> Pair(((a shl 8) or b).toString(), "СЧЁТЧИК")
+            else -> Pair("$a / $b", "ФОРМУЛА %02X".format(f))
+        }
+    }
+
+    private fun openFullScreenBoost() {
+        if (!isConnectedToEcu) {
+            Toast.makeText(this, "Сначала подключитесь к двигателю", Toast.LENGTH_SHORT).show()
+            return
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        maxBoostBar = -1.0
+        tvBoostPeakBar.text = "ПИК (MAX): 0.00 BAR"
+        boostOverlay.visibility = View.VISIBLE
+
+        pollingJob?.cancel()
+        etGroup.setText("115")
+        btnPollToggle.text = "СТОП ОПРОСА"
+
+        pollingJob = scope.launch(Dispatchers.IO) {
+            while (isActive && isConnectedToEcu && boostOverlay.visibility == View.VISIBLE) {
+                if (activeProtocol == "KWP2000") {
+                    val resp = sendKwp2000Payload(byteArrayOf(0x21, 0x73))
+                    val idx = resp.indexOf(0x61.toByte())
+                    if (idx != -1 && resp.size > idx + 2) {
+                        updateBoostUiFromGroup115(resp.sliceArray((idx + 2) until resp.size))
+                    }
+                    delay(120)
+                } else if (activeProtocol == "KWP1281") {
+                    val port = usbPort ?: break
+                    if (isBusy.compareAndSet(false, true)) {
+                        try {
+                            sendKwp1281Block(port, 0x29, byteArrayOf(0x73))
+                            val block = readKwp1281Block(port)
+                            if (block != null && block.first == 0xE7) {
+                                updateBoostUiFromGroup115(block.second)
+                            }
+                        } finally {
+                            isBusy.set(false)
+                        }
+                    }
+                    delay(180)
+                }
+            }
+        }
+    }
+
+    private fun closeFullScreenBoost() {
+        pollingJob?.cancel()
+        btnPollToggle.text = "СТАРТ ОПРОСА"
+        boostOverlay.visibility = View.GONE
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+        private suspend fun updateBoostUiFromGroup115(data: ByteArray) {
+        if (data.size < 12) return
+        val rpm = (data.get(1).toInt() and 0xFF) * (data.get(2).toInt() and 0xFF) * 0.2
+        val reqMbar = (data.get(7).toInt() and 0xFF) * (data.get(8).toInt() and 0xFF) * 0.04
+        val actMbar = (data.get(10).toInt() and 0xFF) * (data.get(11).toInt() and 0xFF) * 0.04
+
+        val relBar = (actMbar - 1000.0) / 1000.0
+        if (relBar > maxBoostBar) maxBoostBar = relBar
+
+        val prog = ((relBar + 0.7) * 100.0).toInt().coerceIn(0, 200)
+        val sign = if (relBar >= 0.0) "+" else ""
+        val colorHex = when {
+            relBar >= 0.85 -> "#FF7B72"
+            relBar >= 0.10 -> "#3FB950"
+            else -> "#58A6FF"
+        }
+
+        withContext(Dispatchers.Main) {
+            tvBoostBigBar.text = String.format(Locale.US, "%s%.2f BAR", sign, relBar)
+            tvBoostBigBar.setTextColor(Color.parseColor(colorHex))
+            pbBoostBar.progress = prog
+            val peakSign = if (maxBoostBar >= 0.0) "+" else ""
+            tvBoostPeakBar.text = String.format(Locale.US, "ПИК (MAX): %s%.2f BAR", peakSign, maxBoostBar)
+            tvBoostReqAct.text = String.format(Locale.US, "Запрос (3): %.0f мбар   |   Факт (4): %.0f мбар", reqMbar, actMbar)
+            tvBoostRpm.text = String.format(Locale.US, "Обороты: %.0f RPM", rpm)
+        }
+    }
+
+    private fun confirmThrottleAdaptation060() {
+        if (!isConnectedToEcu || activeProtocol != "KWP2000") {
+            Toast.makeText(this, "Подключитесь к двигателю 1.8T (KWP2000)", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Адаптация ДЗ (Канал 060)")
+            .setMessage("Проверьте условия перед запуском:\n• Зажигание ВКЛ, двигатель ЗАГЛУШЕН\n• Педаль газа не нажата\n• Ошибки в ЭБУ предварительно стёрты\n\nЗапустить базовую установку 060?")
+            .setPositiveButton("Запустить") { _, _ -> runThrottleAdaptation060() }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun runThrottleAdaptation060() {
+        pollingJob?.cancel()
+        etGroup.setText("060")
+        btnPollToggle.text = "СТОП ОПРОСА"
+        log("Запуск адаптации ДЗ (группа 060)...")
+
+        pollingJob = scope.launch(Dispatchers.IO) {
+            val startResp = sendKwp2000Payload(byteArrayOf(0x31, 0x60, 0x00))
+            log("TBA 060 Start RX: ${startResp.toHex()}")
+
+            for (step in 1..35) {
+                if (!isActive || !isConnectedToEcu) break
+                val resp = sendKwp2000Payload(byteArrayOf(0x21, 0x60))
+                val idx = resp.indexOf(0x61.toByte())
+                if (idx != -1 && resp.size > idx + 2) {
+                    val data = resp.sliceArray((idx + 2) until resp.size)
+                    parseVagTriplets(data)
+
+                    if (data.size >= 12) {
+                        val statusVal = data.get(11).toInt() and 0xFF
+                        val statusText = when (statusVal) {
+                            0 -> "ADP RUN..."
+                            1 -> "ADP OK ✓"
+                            2 -> "ADP ERROR!"
+                            else -> "СТАТУС: $statusVal"
+                        }
+                        withContext(Dispatchers.Main) {
+                            tvCellValues.get(3).text = statusText
+                            tvCellLabels.get(3).text = "СТАТУС АДАПТАЦИИ"
+                        }
+                        if (statusVal == 1 || statusVal == 2) {
+                            log("Адаптация ДЗ завершена: $statusText")
+                            break
+                        }
+                    }
+                }
+                delay(300)
+            }
+
+            sendKwp2000Payload(byteArrayOf(0x32, 0x60))
+            withContext(Dispatchers.Main) {
+                btnPollToggle.text = "СТАРТ ОПРОСА"
+            }
+        }
+    }
+
+    private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
+        if (received.size <= sent.size) return byteArrayOf()
+        for (i in sent.indices) if (sent[i] != received[i]) return received
+        return received.sliceArray(sent.size until received.size)
+    }
+
+    private fun extractPrintableAscii(bytes: ByteArray): String {
+        val sb = StringBuilder()
+        for (b in bytes) {
+            val c = b.toInt() and 0xFF
+            if (c in 32..126) sb.append(c.toChar())
+        }
+        return sb.toString().trim()
+    }
+
+    private fun log(msg: String) {
+        scope.launch(Dispatchers.Main) { tvOutput.append("$msg\n") }
+    }
+
+    private fun ByteArray.toHex(): String = joinToString(" ") { "%02X".format(it) }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        pollingJob?.cancel()
+        keepAliveJob?.cancel()
+        try { usbPort?.close() } catch (_: Exception) {}
+        try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
+    }
+}
+
