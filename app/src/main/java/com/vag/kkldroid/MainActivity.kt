@@ -724,10 +724,6 @@ class MainActivity : AppCompatActivity() {
                             isBusy.set(false)
                         }
                     }
-                }
-            }
-        }
-    }
 
     private suspend fun sendKwp1281Block(port: UsbSerialPort, title: Int, data: ByteArray): Boolean {
         return try {
