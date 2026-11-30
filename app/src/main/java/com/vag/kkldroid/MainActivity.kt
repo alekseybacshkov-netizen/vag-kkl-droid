@@ -937,7 +937,9 @@ class MainActivity : AppCompatActivity() {
                 if (resp.contains(0x54.toByte())) {
                     log("Ошибки KWP2000 успешно удалены!")
                     readFaultCodes()
-                } else log("Ответ сброса: ${resp.toHex()}")
+                } else {
+                    log("Ответ сброса: ${resp.toHex()}")
+                }
             } else if (activeProtocol == "KWP1281") {
                 val port = usbPort ?: return@launch
                 while (!isBusy.compareAndSet(false, true)) delay(10)
