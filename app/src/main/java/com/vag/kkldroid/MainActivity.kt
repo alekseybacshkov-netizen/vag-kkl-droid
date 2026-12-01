@@ -1273,13 +1273,11 @@ class MainActivity : AppCompatActivity() {
     }
     
     private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
-    private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
         if (isBluetoothMode && btSocket?.isConnected == true) {
             return sendKwp2000OverElm(payload)
         }
         val port = usbPort ?: return byteArrayOf()
         
-        val port = usbPort ?: return byteArrayOf()
         while (!isBusy.compareAndSet(false, true)) delay(10)
         return try {
             val hdr = byteArrayOf((0x80 or payload.size).toByte(), 0x10, 0xF1.toByte()) + payload
@@ -1308,6 +1306,7 @@ class MainActivity : AppCompatActivity() {
             isBusy.set(false)
         }
     }
+    
     private suspend fun sendKwp2000OverElm(payload: ByteArray): ByteArray {
         while (!isBusy.compareAndSet(false, true)) delay(10)
         return try {
@@ -2005,5 +2004,7 @@ class MainActivity : AppCompatActivity() {
         pollingJob?.cancel()
         keepAliveJob?.cancel()
         try { usbPort?.close() } catch (_: Exception) {}
+        try { btSocket?.close() } catch (_: Exception) {}
         try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
     }
+}
