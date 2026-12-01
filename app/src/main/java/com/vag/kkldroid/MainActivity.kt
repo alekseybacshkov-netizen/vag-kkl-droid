@@ -925,7 +925,38 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Закрыть", null)
             .show()
     }
-        
+    
+    private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
+        val port = usbPort ?: return byteArrayOf()
+        while (!isBusy.compareAndSet(false, true)) delay(10)
+        return try {
+            val hdr = byteArrayOf((0x80 or payload.size).toByte(), 0x10, 0xF1.toByte()) + payload
+            val cs = (hdr.sumOf { it.toInt() and 0xFF } and 0xFF).toByte()
+            val packet = hdr + cs
+
+            port.read(ByteArray(128), 5)
+            port.write(packet, 150)
+            delay(35)
+
+            val buf = ByteArray(256)
+            val total = mutableListOf<Byte>()
+            val start = System.currentTimeMillis()
+            while (System.currentTimeMillis() - start < 400) {
+                val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
+                if (r > 0) {
+                    for (i in 0 until r) total.add(buf[i])
+                } else if (total.size > packet.size + 3) {
+                    break
+                }
+            }
+            stripEcho(packet, total.toByteArray())
+        } catch (_: Exception) {
+            byteArrayOf()
+        } finally {
+            isBusy.set(false)
+        }
+    }
+    
     private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
         activeProtocol = "KWP1281"
         isConnectedToEcu = true
