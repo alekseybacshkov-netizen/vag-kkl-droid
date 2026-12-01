@@ -55,7 +55,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dtcListContainer: LinearLayout
     private lateinit var tvDtcSummary: TextView
     private var lastDtcReport = ""
-
+    private var lastEcuFullReport = ""
+    
     private lateinit var etGroup: EditText
     private lateinit var btnPollToggle: Button
     private lateinit var tvCellValues: List<TextView>
@@ -178,7 +179,8 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(8))
         }
         topCard.addView(tvEcuInfo)
-
+        tvEcuInfo.setOnClickListener { showEcuFullInfoDialog() }
+        
         spinnerModule = Spinner(this).apply {
             background = makeCardBg("#21262D", "#38424D", 10f)
             setPadding(dp(8), dp(4), dp(8), dp(4))
@@ -849,31 +851,35 @@ class MainActivity : AppCompatActivity() {
         return arr
     }
 
-    private suspend fun initKwp2000Session(port: UsbSerialPort) {
+        private suspend fun initKwp2000Session(port: UsbSerialPort) {
         try { port.read(ByteArray(32), 120) } catch (_: Exception) {}
         delay(40)
         sendKwp2000Payload(byteArrayOf(0x10, 0x89.toByte()))
         activeProtocol = "KWP2000"
         isConnectedToEcu = true
 
-        val vagId = readKwp2000IdField(0x9B)
-        val swVer = readKwp2000IdField(0x9A)
-        val hwNum = readKwp2000IdField(0x92)
-        val extraId = readKwp2000IdField(0x91)
+        val vagPart = readKwp2000IdField(0x9B)
+        val vagSwVer = readKwp2000IdField(0x9A)
+        val boschHw = readKwp2000IdField(0x92)
+        val boschSw = readKwp2000IdField(0x94)
+        val flashInfo = readKwp2000FlashInfo()
 
-        val ecuTitle = buildString {
-            if (vagId.isNotEmpty()) append("Блок: $vagId")
-            if (swVer.isNotEmpty()) append(" | Прошивка: $swVer")
-            if (hwNum.isNotEmpty()) append(" | HW: $hwNum")
-            if (isEmpty()) append("1.8T AWM (KWP2000)")
+        lastEcuFullReport = buildString {
+            appendLine("• Номер ЭБУ VAG (9B): ${vagPart.ifEmpty { "н/д" }}")
+            appendLine("• Версия ПО VAG (9A): ${vagSwVer.ifEmpty { "н/д" }}")
+            appendLine("• Номер железа Bosch HW (92): ${boschHw.ifEmpty { "н/д" }}")
+            appendLine("• Номер прошивки Bosch SW (94): ${boschSw.ifEmpty { "н/д" }}")
+            if (flashInfo.isNotEmpty()) appendLine("• Статус флеш-памяти (9C): $flashInfo")
+        }.trim()
+
+        val shortTitle = buildString {
+            if (vagPart.isNotEmpty()) append(vagPart) else append("1.8T AWM")
+            if (boschSw.isNotEmpty()) append(" | SW: $boschSw")
+            append(" (нажмите для инфо)")
         }
 
-        updateConnectionUi(true, "Связь: KWP2000 Активна", ecuTitle)
-        log("Подключено KWP2000!")
-        if (vagId.isNotEmpty()) log("VAG Номер / Мотор (9B): $vagId")
-        if (swVer.isNotEmpty()) log("Версия прошивки (9A): $swVer")
-        if (hwNum.isNotEmpty()) log("Номер железа HW (92): $hwNum")
-        if (extraId.isNotEmpty()) log("Доп. инфо (91): $extraId")
+        updateConnectionUi(true, "Связь: KWP2000 Активна", "ЭБУ: $shortTitle")
+        log("Подключено KWP2000! Данные прошивки:\n$lastEcuFullReport")
 
         keepAliveJob = scope.launch(Dispatchers.IO) {
             while (isActive && isConnectedToEcu) {
@@ -889,39 +895,35 @@ class MainActivity : AppCompatActivity() {
         val resp = sendKwp2000Payload(byteArrayOf(0x1A, localId.toByte()))
         val idx5A = resp.indexOf(0x5A.toByte())
         if (idx5A == -1 || resp.size <= idx5A + 2) return ""
-        // Skip 0x5A and localId byte, exclude trailing checksum byte
         val endIdx = (resp.size - 1).coerceAtLeast(idx5A + 2)
         return extractPrintableAscii(resp.sliceArray((idx5A + 2) until endIdx))
     }
-        private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
-        val port = usbPort ?: return byteArrayOf()
-        while (!isBusy.compareAndSet(false, true)) delay(10)
-        return try {
-            val hdr = byteArrayOf((0x80 or payload.size).toByte(), 0x10, 0xF1.toByte()) + payload
-            val cs = (hdr.sumOf { it.toInt() and 0xFF } and 0xFF).toByte()
-            val packet = hdr + cs
 
-            port.read(ByteArray(128), 5)
-            port.write(packet, 150)
-            delay(35)
+    private suspend fun readKwp2000FlashInfo(): String {
+        val resp = sendKwp2000Payload(byteArrayOf(0x1A, 0x9C.toByte()))
+        val idx5A = resp.indexOf(0x5A.toByte())
+        if (idx5A == -1 || resp.size < idx5A + 4) return ""
+        val attempts = resp[idx5A + 2].toInt() and 0xFF
+        val success = resp[idx5A + 3].toInt() and 0xFF
+        return "попыток: $attempts, успешных записей: $success"
+    }
 
-            val buf = ByteArray(256)
-            val total = mutableListOf<Byte>()
-            val start = System.currentTimeMillis()
-            while (System.currentTimeMillis() - start < 400) {
-                val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
-                if (r > 0) {
-                    for (i in 0 until r) total.add(buf[i])
-                } else if (total.size > packet.size + 3) {
-                    break
-                }
-            }
-            stripEcho(packet, total.toByteArray())
-        } catch (_: Exception) {
-            byteArrayOf()
-        } finally {
-            isBusy.set(false)
+    private fun showEcuFullInfoDialog() {
+        val infoText = if (lastEcuFullReport.isNotEmpty()) {
+            lastEcuFullReport
+        } else {
+            tvEcuInfo.text.toString()
         }
+        AlertDialog.Builder(this)
+            .setTitle("Идентификация ЭБУ и прошивки")
+            .setMessage(infoText)
+            .setPositiveButton("Копировать") { _, _ ->
+                val cb = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cb.setPrimaryClip(ClipData.newPlainText("VAG ECU Info", infoText))
+                Toast.makeText(this, "Данные ЭБУ скопированы", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
     }
         
     private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
