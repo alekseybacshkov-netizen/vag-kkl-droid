@@ -12,6 +12,18 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbManager
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothSocket
+import android.content.pm.PackageManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.UUID
 import android.os.Build
 import android.os.Bundle
 import android.text.InputType
@@ -31,6 +43,12 @@ class MainActivity : AppCompatActivity() {
 
     private val ACTION_USB_PERMISSION = "com.vag.kkldroid.USB_PERMISSION"
     private var usbPort: UsbSerialPort? = null
+        private val SPP_UUID: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+    private var btSocket: BluetoothSocket? = null
+    private var btIn: InputStream? = null
+    private var btOut: OutputStream? = null
+    private var isBluetoothMode = false
+    private lateinit var spinnerAdapterType: Spinner
     private var isConnectedToEcu = false
     private var activeProtocol = ""
     private var kwp1281Seq = 0x01
@@ -348,6 +366,23 @@ class MainActivity : AppCompatActivity() {
         }
         topCard.addView(tvEcuInfo)
         tvEcuInfo.setOnClickListener { showEcuFullInfoDialog() }
+               spinnerAdapterType = Spinner(this).apply {
+            background = makeCardBg("#21262D", "#388BFD", 10f)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            adapter = ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Адаптер: USB KKL (Все блоки)", "Адаптер: BT ELM327 v1.5 (1.8T Двигатель)")
+            )
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                    isBluetoothMode = (pos == 1)
+                    if (isBluetoothMode) spinnerModule.setSelection(0)
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+        topCard.addView(spinnerAdapterType, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         
         spinnerModule = Spinner(this).apply {
             background = makeCardBg("#21262D", "#38424D", 10f)
@@ -767,12 +802,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun requestUsbConnection() {
+        if (spinnerAdapterType.selectedItemPosition == 1) {
+            requestBluetoothElmConnection()
+            return
+        }
         try {
             val manager = getSystemService(Context.USB_SERVICE) as UsbManager
             val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(manager)
             if (drivers.isEmpty()) {
                 log("Адаптер CH340/FTDI не найден! Проверьте OTG.")
-                Toast.makeText(this, "Адаптер не найден", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "USB-адаптер не найден", Toast.LENGTH_SHORT).show()
                 return
             }
             val driver = drivers.first()
@@ -803,11 +842,130 @@ class MainActivity : AppCompatActivity() {
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try { usbPort?.close() } catch (_: Exception) {}
         usbPort = null
+        try { btSocket?.close() } catch (_: Exception) {}
+        btSocket = null
+        btIn = null
+        btOut = null
         btnPollToggle.text = "СТАРТ ОПРОСА"
-        updateConnectionUi(false, "USB: Отключен", "ЭБУ: отключено")
+        updateConnectionUi(false, "Связь: Отключено", "ЭБУ: отключено")
         log("Соединение закрыто.")
     }
 
+    @SuppressLint("MissingPermission")
+    private fun requestBluetoothElmConnection() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 101)
+                Toast.makeText(this, "Разрешите доступ к Bluetooth и нажмите Подключить снова", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
+        val btManager = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+        val adapter: BluetoothAdapter? = btManager?.adapter
+        if (adapter == null || !adapter.isEnabled) {
+            Toast.makeText(this, "Включите Bluetooth на смартфоне", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val paired = adapter.bondedDevices?.toList().orEmpty()
+        if (paired.isEmpty()) {
+            Toast.makeText(this, "Нет сопряжённых устройств. Сначала привяжите OBDII/ELM327 в настройках Bluetooth", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val names = paired.map { "${it.name ?: "Устройство"} (${it.address})" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Выберите адаптер ELM327")
+            .setItems(names) { _, which ->
+                connectBluetoothElmAndEcu(paired[which])
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun connectBluetoothElmAndEcu(device: BluetoothDevice) {
+        pollingJob?.cancel()
+        keepAliveJob?.cancel()
+        isConnectedToEcu = false
+        isBusy.set(false)
+        spinnerModule.setSelection(0)
+
+        scope.launch(Dispatchers.IO) {
+            try {
+                updateConnectionUi(true, "BT: Подключение к ${device.name}...", "Инициализация ELM327...")
+                log("BT Connect to ${device.name} (${device.address})...")
+
+                try { btSocket?.close() } catch (_: Exception) {}
+                val sock = device.createRfcommSocketToServiceRecord(SPP_UUID)
+                sock.connect()
+                btSocket = sock
+                btIn = sock.inputStream
+                btOut = sock.outputStream
+
+                val ati = sendElmAtCommand("ATZ", 900)
+                log("ELM Reset: $ati")
+                sendElmAtCommand("ATE0", 200)
+                sendElmAtCommand("ATL0", 200)
+                sendElmAtCommand("ATS1", 200)
+                sendElmAtCommand("ATH1", 200)
+                sendElmAtCommand("ATAL", 200)
+                sendElmAtCommand("ATIIA 01", 200)
+                sendElmAtCommand("ATSH 81 10 F1", 200)
+                sendElmAtCommand("ATWM 81 10 F1 3E", 200)
+                sendElmAtCommand("ATSP5", 300)
+
+                val initTest = sendElmAtCommand("81", 1200)
+                log("ELM KWP Start RX: $initTest")
+
+                if (initTest.contains("C1") || initTest.contains("OK") || initTest.contains("BUS INIT: OK")) {
+                    initKwp2000SessionOverElm()
+                } else {
+                    sendElmAtCommand("ATSP4", 300)
+                    val slowTest = sendElmAtCommand("81", 2800)
+                    log("ELM 5-Baud RX: $slowTest")
+                    if (slowTest.contains("C1") || slowTest.contains("BUS INIT: OK")) {
+                        initKwp2000SessionOverElm()
+                    } else {
+                        updateConnectionUi(false, "BT: ЭБУ 1.8T не ответил", "Проверьте зажигание и чип ELM327 v1.5")
+                    }
+                }
+            } catch (e: Exception) {
+                log("BT Err: ${e.message}")
+                updateConnectionUi(false, "BT: Ошибка соединения", "${e.message}")
+            }
+        }
+    }
+
+    private suspend fun initKwp2000SessionOverElm() {
+        activeProtocol = "KWP2000"
+        isConnectedToEcu = true
+
+        sendKwp2000Payload(byteArrayOf(0x10, 0x89.toByte()))
+        val vagPart = readKwp2000IdField(0x9B)
+        val vagSwVer = readKwp2000IdField(0x9A)
+        val boschHw = readKwp2000IdField(0x92)
+        val boschSw = readKwp2000IdField(0x94)
+        val flashInfo = readKwp2000FlashInfo()
+
+        lastEcuFullReport = buildString {
+            appendLine("• Адаптер: Bluetooth ELM327 v1.5")
+            appendLine("• Номер ЭБУ VAG (9B): ${vagPart.ifEmpty { "н/д" }}")
+            appendLine("• Версия ПО VAG (9A): ${vagSwVer.ifEmpty { "н/д" }}")
+            appendLine("• Номер железа Bosch HW (92): ${boschHw.ifEmpty { "н/д" }}")
+            appendLine("• Номер прошивки Bosch SW (94): ${boschSw.ifEmpty { "н/д" }}")
+            if (flashInfo.isNotEmpty()) appendLine("• Статус флеш-памяти (9C): $flashInfo")
+        }.trim()
+
+        val shortTitle = buildString {
+            if (vagPart.isNotEmpty()) append(vagPart) else append("1.8T AWM")
+            if (boschSw.isNotEmpty()) append(" | SW: $boschSw")
+            append(" (BT ELM327)")
+        }
+        updateConnectionUi(true, "BT ELM327: KWP2000 Активна", "ЭБУ: $shortTitle")
+        log("Подключено по Bluetooth ELM327!\n$lastEcuFullReport")
+    }
+    
     private fun connectUsbAndEcu() {
         pollingJob?.cancel()
         keepAliveJob?.cancel()
@@ -1115,6 +1273,12 @@ class MainActivity : AppCompatActivity() {
     }
     
     private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
+    private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
+        if (isBluetoothMode && btSocket?.isConnected == true) {
+            return sendKwp2000OverElm(payload)
+        }
+        val port = usbPort ?: return byteArrayOf()
+        
         val port = usbPort ?: return byteArrayOf()
         while (!isBusy.compareAndSet(false, true)) delay(10)
         return try {
@@ -1142,6 +1306,55 @@ class MainActivity : AppCompatActivity() {
             byteArrayOf()
         } finally {
             isBusy.set(false)
+        }
+    }
+    private suspend fun sendKwp2000OverElm(payload: ByteArray): ByteArray {
+        while (!isBusy.compareAndSet(false, true)) delay(10)
+        return try {
+            val fmtByte = (0x80 or payload.size).toByte()
+            sendElmAtCommand("ATSH %02X 10 F1".format(fmtByte), 80)
+            val hexCmd = payload.joinToString(" ") { "%02X".format(it) }
+            val rawResp = sendElmAtCommand(hexCmd, 550)
+
+            val bytes = mutableListOf<Byte>()
+            val tokens = rawResp.replace("\r", " ").replace("\n", " ").split(" ")
+            for (t in tokens) {
+                val clean = t.trim()
+                if (clean.length == 2 && clean.all { it.isDigit() || it.uppercaseChar() in 'A'..'F' }) {
+                    bytes.add(clean.toInt(16).toByte())
+                }
+            }
+            bytes.toByteArray()
+        } catch (_: Exception) {
+            byteArrayOf()
+        } finally {
+            isBusy.set(false)
+        }
+    }
+
+    private suspend fun sendElmAtCommand(cmd: String, timeoutMs: Int): String {
+        val outS = btOut ?: return ""
+        val inS = btIn ?: return ""
+        return try {
+            while (inS.available() > 0) inS.read()
+            outS.write("$cmd\r".toByteArray(Charsets.US_ASCII))
+            outS.flush()
+
+            val sb = StringBuilder()
+            val t0 = System.currentTimeMillis()
+            while (System.currentTimeMillis() - t0 < timeoutMs) {
+                if (inS.available() > 0) {
+                    val ch = inS.read()
+                    if (ch == -1) break
+                    if (ch.toChar() == '>') break
+                    sb.append(ch.toChar())
+                } else {
+                    delay(10)
+                }
+            }
+            sb.toString().trim()
+        } catch (_: Exception) {
+            ""
         }
     }
     
