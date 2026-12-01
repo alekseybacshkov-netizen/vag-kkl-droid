@@ -856,17 +856,24 @@ class MainActivity : AppCompatActivity() {
         activeProtocol = "KWP2000"
         isConnectedToEcu = true
 
-        val idResp = sendKwp2000Payload(byteArrayOf(0x1A, 0x9B.toByte()))
-        val idx5A = idResp.indexOf(0x5A.toByte())
-        val ascii = if (idx5A != -1 && idResp.size > idx5A + 2) {
-            extractPrintableAscii(idResp.sliceArray((idx5A + 2) until idResp.size))
-        } else {
-            extractPrintableAscii(idResp)
+        val vagId = readKwp2000IdField(0x9B)
+        val swVer = readKwp2000IdField(0x9A)
+        val hwNum = readKwp2000IdField(0x92)
+        val extraId = readKwp2000IdField(0x91)
+
+        val ecuTitle = buildString {
+            if (vagId.isNotEmpty()) append("Блок: $vagId")
+            if (swVer.isNotEmpty()) append(" | Прошивка: $swVer")
+            if (hwNum.isNotEmpty()) append(" | HW: $hwNum")
+            if (isEmpty()) append("1.8T AWM (KWP2000)")
         }
 
-        val ecuTitle = ascii.ifEmpty { "1.8T AWM (KWP2000)" }
-        updateConnectionUi(true, "Связь: KWP2000 Активна", "ЭБУ: $ecuTitle")
-        log("Подключено KWP2000: $ecuTitle")
+        updateConnectionUi(true, "Связь: KWP2000 Активна", ecuTitle)
+        log("Подключено KWP2000!")
+        if (vagId.isNotEmpty()) log("VAG Номер / Мотор (9B): $vagId")
+        if (swVer.isNotEmpty()) log("Версия прошивки (9A): $swVer")
+        if (hwNum.isNotEmpty()) log("Номер железа HW (92): $hwNum")
+        if (extraId.isNotEmpty()) log("Доп. инфо (91): $extraId")
 
         keepAliveJob = scope.launch(Dispatchers.IO) {
             while (isActive && isConnectedToEcu) {
@@ -878,52 +885,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
-        val port = usbPort ?: return byteArrayOf()
-        while (!isBusy.compareAndSet(false, true)) delay(10)
-        return try {
-            val hdr = byteArrayOf((0x80 or payload.size).toByte(), 0x10, 0xF1.toByte()) + payload
-            val cs = (hdr.sumOf { it.toInt() and 0xFF } and 0xFF).toByte()
-            val packet = hdr + cs
-
-            port.read(ByteArray(128), 5)
-            port.write(packet, 150)
-            delay(35)
-
-            val buf = ByteArray(256)
-            val total = mutableListOf<Byte>()
-            val start = System.currentTimeMillis()
-            while (System.currentTimeMillis() - start < 400) {
-                val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
-                if (r > 0) {
-                    for (i in 0 until r) total.add(buf[i])
-                } else if (total.size > packet.size + 3) {
-                    break
-                }
-            }
-            stripEcho(packet, total.toByteArray())
-        } catch (_: Exception) {
-            byteArrayOf()
-        } finally {
-            isBusy.set(false)
-        }
+    private suspend fun readKwp2000IdField(localId: Int): String {
+        val resp = sendKwp2000Payload(byteArrayOf(0x1A, localId.toByte()))
+        val idx5A = resp.indexOf(0x5A.toByte())
+        if (idx5A == -1 || resp.size <= idx5A + 2) return ""
+        // Skip 0x5A and localId byte, exclude trailing checksum byte
+        val endIdx = (resp.size - 1).coerceAtLeast(idx5A + 2)
+        return extractPrintableAscii(resp.sliceArray((idx5A + 2) until endIdx))
     }
-        private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
-        activeProtocol = "KWP1281"
-        isConnectedToEcu = true
-        kwp1281Seq = 0x01
-
-        val infoParts = mutableListOf<String>()
-        for (attempt in 0 until 8) {
-            val block = readKwp1281Block(port) ?: break
-            if (block.first == 0x09) break
-            if (block.first == 0xF6 || block.first == 0x00) {
-                val text = extractPrintableAscii(block.second)
-                if (text.isNotEmpty()) infoParts.add(text)
-            }
-            delay(15)
-            sendKwp1281Block(port, 0x09, byteArrayOf())
-        }
+    
 
         val fullId = infoParts.joinToString(" | ").ifEmpty { "Блок 0x${address.toString(16).uppercase()}" }
         updateConnectionUi(true, "Связь: KWP1281 Активна", "ЭБУ: $fullId")
