@@ -106,7 +106,37 @@ class MainActivity : AppCompatActivity() {
         "01176" to "Ключ: слишком слабый сигнал (Иммобилайзер)",
         "01314" to "Блок управления двигателем: нет связи"
     )
+    private val awmGroupsPresets = listOf(
+        Triple(1, "001 — ХХ / Температура ОЖ / Лямбда", listOf("Обороты ХХ", "Температура ОЖ", "Лямбда-корр.", "Флаги условий")),
+        Triple(2, "002 — Нагрузка / Впрыск / ДМРВ", listOf("Обороты", "Нагрузка ДВС", "Время впрыска", "Расход ДМРВ")),
+        Triple(3, "003 — ДМРВ / Дроссель / УОЗ", listOf("Обороты", "Расход ДМРВ", "Угол дросселя", "УОЗ")),
+        Triple(4, "004 — Напряжение АКБ / Темп. впуска", listOf("Обороты", "Напряжение АКБ", "Температура ОЖ", "Темп. впуска")),
+        Triple(15, "015 — Пропуски зажигания (Цил. 1–3)", listOf("Пропуски Цил.1", "Пропуски Цил.2", "Пропуски Цил.3", "Счётчик пропусков")),
+        Triple(16, "016 — Пропуски зажигания (Цил. 4)", listOf("Пропуски Цил.4", "Окно 2", "Окно 3", "Счётчик пропусков")),
+        Triple(20, "020 — Откат УОЗ по детонации (1–4)", listOf("Ретард Цил. 1", "Ретард Цил. 2", "Ретард Цил. 3", "Ретард Цил. 4")),
+        Triple(31, "031 — Состав смеси Лямбда (Факт/Запрос)", listOf("Лямбда Факт", "Лямбда Запрос", "Окно 3", "Окно 4")),
+        Triple(32, "032 — Топливные коррекции (Адаптация)", listOf("Аддитив (ХХ)", "Мультипл. (Нагр.)", "Окно 3", "Окно 4")),
+        Triple(60, "060 — Адаптация дроссельной заслонки", listOf("Потенц. ДЗ 1", "Потенц. ДЗ 2", "Счётчик шагов", "Статус Адапт.")),
+        Triple(91, "091 — Фазорегулятор впуска (N205)", listOf("Обороты", "Нагрузка", "Регулирование", "Сдвиг распредв.")),
+        Triple(93, "093 — Фазы ГРМ (Растяжение цепи)", listOf("Обороты", "Нагрузка", "Фаза Банк 1", "Окно 4")),
+        Triple(115, "115 — Давление наддува (Запрос / Факт)", listOf("Обороты", "Нагрузка ДВС", "Запрос наддува", "Факт наддува")),
+        Triple(118, "118 — Темп. впуска / Клапан N75", listOf("Обороты", "Темп. впуска", "Скважность N75", "Факт наддува"))
+    )
 
+    private val awmOutputSteps = listOf(
+        "Шаг 1: Реле топливного насоса (J17)",
+        "Шаг 2: Форсунка цилиндра 1 (N30)",
+        "Шаг 3: Форсунка цилиндра 2 (N31)",
+        "Шаг 4: Форсунка цилиндра 3 (N32)",
+        "Шаг 5: Форсунка цилиндра 4 (N33)",
+        "Шаг 6: Клапан вентиляции бака EVAP (N80)",
+        "Шаг 7: Электромагнитный клапан наддува (N75)",
+        "Шаг 8: Клапан регулятора фаз ГРМ (N205)",
+        "Шаг 9: Реле насоса вторичного воздуха (J299)",
+        "Шаг 10: Вентилятор охлаждения радиатора"
+    )
+    private var outputTestStepIndex = 0
+    
     private val modules = listOf(
         Pair("01 - Двигатель (1.8T AWM KWP2000)", 0x01),
         Pair("02 - АКПП (KWP1281)", 0x02),
@@ -398,6 +428,26 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { confirmThrottleAdaptation060() }
         }
         pageLive.addView(btnTba060, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
+                val extraToolsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnGroupCatalog = Button(this).apply {
+            text = "ГРУППЫ 1.8T"
+            textSize = 12f
+            setTextColor(Color.parseColor("#E6EDF3"))
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#21262D", "#484F58", 10f)
+            setOnClickListener { showAwmGroupsDialog() }
+        }
+        val btnOutputTests = Button(this).apply {
+            text = "ТЕСТ ИСПОЛНИТЕЛЕЙ"
+            textSize = 12f
+            setTextColor(Color.parseColor("#E3B341"))
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#161B22", "#D29922", 10f)
+            setOnClickListener { openOutputTestDialog() }
+        }
+        extraToolsRow.addView(btnGroupCatalog, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(6) })
+        extraToolsRow.addView(btnOutputTests, LinearLayout.LayoutParams(0, dp(40), 1.3f))
+        pageLive.addView(extraToolsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
         root.addView(pageLive, LinearLayout.LayoutParams(-1, 0, 1f))
 
         pageLog = LinearLayout(this).apply {
@@ -1281,8 +1331,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun parseVagTriplets(data: ByteArray) {
+        val gNum = etGroup.text.toString().toIntOrNull() ?: -1
+        val customLabels = awmGroupsPresets.firstOrNull { it.first == gNum }?.third
+
         val vals = Array(4) { "---" }
-        val lbls = Array(4) { i -> "ОКНО ${i + 1}" }
+        val lbls = Array(4) { i -> customLabels?.getOrNull(i) ?: "ОКНО ${i + 1}" }
         for (i in 0 until 4) {
             val off = i * 3
             if (off + 2 < data.size) {
@@ -1291,7 +1344,7 @@ class MainActivity : AppCompatActivity() {
                 val b = data[off + 2].toInt() and 0xFF
                 val decoded = decodeVagFormula(f, a, b)
                 vals[i] = decoded.first
-                lbls[i] = decoded.second
+                if (customLabels == null) lbls[i] = decoded.second
             }
         }
         withContext(Dispatchers.Main) {
@@ -1301,6 +1354,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    
     private fun decodeVagFormula(f: Int, a: Int, b: Int): Pair<String, String> {
         return when (f) {
             0x01 -> Pair(String.format(Locale.US, "%.0f RPM", a * b * 0.2), "ОБОРОТЫ")
@@ -1464,7 +1518,116 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
+    
+    private fun showAwmGroupsDialog() {
+        val titles = awmGroupsPresets.map { it.second }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Измеряемые группы 1.8T AWM")
+            .setItems(titles) { _, which ->
+                val selected = awmGroupsPresets[which]
+                etGroup.setText(selected.first.toString().padStart(3, '0'))
+                for (i in 0..3) {
+                    tvCellLabels[i].text = selected.third[i]
+                    tvCellValues[i].text = "---"
+                }
+                if (isConnectedToEcu) {
+                    pollingJob?.cancel()
+                    toggleGroupPolling()
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
 
+    private fun openOutputTestDialog() {
+        if (!isConnectedToEcu) {
+            Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Тест исполнителей (Output Tests)")
+            .setMessage("Внимание! Двигатель должен быть ЗАГЛУШЕН, зажигание ВКЛЮЧЕНО.\n\nНажимайте «Активировать / Далее» для поочерёдной проверки клапанов N75, N80, N205, форсунок и реле.")
+            .setPositiveButton("Начать тест") { _, _ ->
+                outputTestStepIndex = 0
+                showActiveOutputTestWindow()
+            }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun showActiveOutputTestWindow() {
+        val tvStepInfo = TextView(this).apply {
+            text = "Нажмите «Активировать / Далее» для запуска первого элемента"
+            textSize = 15f
+            setPadding(48, 32, 48, 16)
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Тест исполнителей")
+            .setView(tvStepInfo)
+            .setPositiveButton("Активировать / Далее", null)
+            .setNegativeButton("Завершить") { _, _ ->
+                stopOutputTests()
+            }
+            .setCancelable(false)
+            .create()
+
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            triggerNextOutputTestStep(tvStepInfo)
+        }
+    }
+
+    private fun triggerNextOutputTestStep(tvInfo: TextView) {
+        pollingJob?.cancel()
+        btnPollToggle.text = "СТАРТ ОПРОСА"
+        val stepName = awmOutputSteps.getOrElse(outputTestStepIndex) { "Шаг ${outputTestStepIndex + 1}: Следующий элемент" }
+        outputTestStepIndex++
+
+        scope.launch(Dispatchers.IO) {
+            if (activeProtocol == "KWP2000") {
+                val resp = sendKwp2000Payload(byteArrayOf(0x30, 0x00, 0x07))
+                log("OutputTest ($stepName) RX: ${resp.toHex()}")
+                withContext(Dispatchers.Main) {
+                    if (resp.contains(0x7F.toByte()) && resp.contains(0x22.toByte())) {
+                        tvInfo.text = "Отказ ЭБУ (0x22): Заглушите двигатель и включите зажигание!"
+                    } else if (resp.contains(0x70.toByte())) {
+                        tvInfo.text = "АКТИВНО:\n$stepName\n\nПрислушайтесь к щелчкам клапана/реле под капотом."
+                    } else {
+                        tvInfo.text = "Выполнено: $stepName\nОтвет ЭБУ: ${resp.toHex()}"
+                    }
+                }
+            } else if (activeProtocol == "KWP1281") {
+                val port = usbPort ?: return@launch
+                while (!isBusy.compareAndSet(false, true)) delay(10)
+                try {
+                    sendKwp1281Block(port, 0x04, byteArrayOf(0x00))
+                    val block = readKwp1281Block(port)
+                    val idByte = block?.second?.firstOrNull()?.toInt()?.and(0xFF) ?: -1
+                    log("KWP1281 OutputTest RX title=${block?.first} id=$idByte")
+                    withContext(Dispatchers.Main) {
+                        tvInfo.text = if (block?.first == 0xF5) {
+                            "АКТИВНО (KWP1281, код $idByte):\n$stepName"
+                        } else {
+                            "Тесты исполнителей в этом блоке завершены."
+                        }
+                    }
+                } finally {
+                    isBusy.set(false)
+                }
+            }
+        }
+    }
+
+    private fun stopOutputTests() {
+        scope.launch(Dispatchers.IO) {
+            if (activeProtocol == "KWP2000") {
+                sendKwp2000Payload(byteArrayOf(0x30, 0x00, 0x00))
+            }
+            log("Тест исполнителей завершён.")
+        }
+    }
+    
     private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
         if (received.size <= sent.size) return byteArrayOf()
         for (i in sent.indices) if (sent[i] != received[i]) return received
