@@ -697,7 +697,42 @@ class MainActivity : AppCompatActivity() {
         }
         return byteArrayOf()
     }
+    
+    private suspend fun tryFastInit(port: UsbSerialPort, address: Int): ByteArray {
+        if (address != 0x01) return byteArrayOf()
+        try {
+            port.dtr = true
+            port.rts = false
+        } catch (_: Exception) {}
+        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        delay(300)
+        port.read(ByteArray(256), 10)
 
+        port.setParameters(2400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        port.write(ByteArray(6) { 0x00 }, 50)
+        delay(25)
+        port.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        delay(25)
+        port.read(ByteArray(128), 5)
+
+        val fastStart = byteArrayOf(0x81.toByte(), 0x10, 0xF1.toByte(), 0x81.toByte(), 0x03)
+        port.write(fastStart, 100)
+        delay(60)
+
+        val buf = ByteArray(64)
+        val total = mutableListOf<Byte>()
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < 400) {
+            val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
+            if (r > 0) {
+                for (i in 0 until r) total.add(buf[i])
+            } else if (total.size > fastStart.size) {
+                break
+            }
+        }
+        return if (total.contains(0xC1.toByte())) byteArrayOf(0x55, 0xEF.toByte(), 0x8F.toByte()) else byteArrayOf()
+    }
+    
     private suspend fun try5BaudHardwareBreak(port: UsbSerialPort, address: Int, rtsState: Boolean): ByteArray {
         return try {
             val wakeByte = toVag5BaudByte(address)
