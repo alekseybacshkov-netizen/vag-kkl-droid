@@ -425,22 +425,14 @@ class MainActivity : AppCompatActivity() {
         frameRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
 
         boostOverlay = LinearLayout(this).apply {
+        boostOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.parseColor("#080B10"))
-            setPadding(dp(20), dp(24), dp(20), dp(24))
+            setPadding(dp(18), dp(8), dp(18), dp(18))
             visibility = View.GONE
             isClickable = true
         }
-
-        val tvBoostTitle = TextView(this).apply {
-            text = "ДАВЛЕНИЕ НАДДУВА 1.8T (ГРУППА 115)"
-            textSize = 13f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#8B949E"))
-            gravity = Gravity.CENTER
-        }
-        boostOverlay.addView(tvBoostTitle)
 
         tvBoostBigBar = TextView(this).apply {
             text = "0.00 BAR"
@@ -448,7 +440,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#3FB950"))
             gravity = Gravity.CENTER
-            setPadding(0, dp(16), 0, dp(8))
+            setPadding(0, 0, 0, dp(4))
         }
         boostOverlay.addView(tvBoostBigBar)
 
@@ -456,10 +448,19 @@ class MainActivity : AppCompatActivity() {
             max = 200
             progress = 70
         }
-        boostOverlay.addView(pbBoostBar, LinearLayout.LayoutParams(-1, dp(24)).apply {
-            topMargin = dp(8)
-            bottomMargin = dp(18)
+        boostOverlay.addView(pbBoostBar, LinearLayout.LayoutParams(-1, dp(22)).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(12)
         })
+
+        val tvBoostTitle = TextView(this).apply {
+            text = "ДАВЛЕНИЕ НАДДУВА 1.8T (ГРУППА 115)"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#8B949E"))
+            gravity = Gravity.CENTER
+        }
+        boostOverlay.addView(tvBoostTitle)
 
         tvBoostPeakBar = TextView(this).apply {
             text = "ПИК (MAX): 0.00 BAR"
@@ -467,7 +468,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#E3B341"))
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(16))
+            setPadding(0, dp(10), 0, dp(10))
         }
         boostOverlay.addView(tvBoostPeakBar)
 
@@ -476,7 +477,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 16f
             setTextColor(Color.parseColor("#E6EDF3"))
             gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(6), 0, dp(6))
         }
         boostOverlay.addView(tvBoostReqAct)
 
@@ -485,7 +486,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 16f
             setTextColor(Color.parseColor("#79C0FF"))
             gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(28))
+            setPadding(0, dp(4), 0, dp(24))
         }
         boostOverlay.addView(tvBoostRpm)
 
