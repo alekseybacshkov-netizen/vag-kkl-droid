@@ -423,8 +423,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(pageLog, LinearLayout.LayoutParams(-1, 0, 1f))
                 val frameRoot = FrameLayout(this)
         frameRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
-
-        boostOverlay = LinearLayout(this).apply {
+        
         boostOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
