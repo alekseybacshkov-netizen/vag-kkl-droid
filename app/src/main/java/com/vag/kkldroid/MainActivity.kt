@@ -2007,5 +2007,3 @@ class MainActivity : AppCompatActivity() {
         try { usbPort?.close() } catch (_: Exception) {}
         try { unregisterReceiver(usbReceiver) } catch (_: Exception) {}
     }
-}
-
