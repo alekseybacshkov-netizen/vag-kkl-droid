@@ -893,8 +893,54 @@ class MainActivity : AppCompatActivity() {
         val endIdx = (resp.size - 1).coerceAtLeast(idx5A + 2)
         return extractPrintableAscii(resp.sliceArray((idx5A + 2) until endIdx))
     }
-    
+        private suspend fun sendKwp2000Payload(payload: ByteArray): ByteArray {
+        val port = usbPort ?: return byteArrayOf()
+        while (!isBusy.compareAndSet(false, true)) delay(10)
+        return try {
+            val hdr = byteArrayOf((0x80 or payload.size).toByte(), 0x10, 0xF1.toByte()) + payload
+            val cs = (hdr.sumOf { it.toInt() and 0xFF } and 0xFF).toByte()
+            val packet = hdr + cs
 
+            port.read(ByteArray(128), 5)
+            port.write(packet, 150)
+            delay(35)
+
+            val buf = ByteArray(256)
+            val total = mutableListOf<Byte>()
+            val start = System.currentTimeMillis()
+            while (System.currentTimeMillis() - start < 400) {
+                val r = try { port.read(buf, 40) } catch (_: Exception) { 0 }
+                if (r > 0) {
+                    for (i in 0 until r) total.add(buf[i])
+                } else if (total.size > packet.size + 3) {
+                    break
+                }
+            }
+            stripEcho(packet, total.toByteArray())
+        } catch (_: Exception) {
+            byteArrayOf()
+        } finally {
+            isBusy.set(false)
+        }
+    }
+        
+    private suspend fun initKwp1281Session(port: UsbSerialPort, address: Int) {
+        activeProtocol = "KWP1281"
+        isConnectedToEcu = true
+        kwp1281Seq = 0x01
+
+        val infoParts = mutableListOf<String>()
+        for (attempt in 0 until 8) {
+            val block = readKwp1281Block(port) ?: break
+            if (block.first == 0x09) break
+            if (block.first == 0xF6 || block.first == 0x00) {
+                val text = extractPrintableAscii(block.second)
+                if (text.isNotEmpty()) infoParts.add(text)
+            }
+            delay(15)
+            sendKwp1281Block(port, 0x09, byteArrayOf())
+        }
+        
         val fullId = infoParts.joinToString(" | ").ifEmpty { "Блок 0x${address.toString(16).uppercase()}" }
         updateConnectionUi(true, "Связь: KWP1281 Активна", "ЭБУ: $fullId")
         log("Подключено KWP1281: $fullId")
