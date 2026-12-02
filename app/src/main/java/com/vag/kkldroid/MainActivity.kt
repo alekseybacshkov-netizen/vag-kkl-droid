@@ -2180,7 +2180,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun ByteArray.toHex(): String = joinToString(" ") { "%02X".format(it) }
-
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            requestBluetoothElmConnection()
+        }
+    }
+    
     override fun onDestroy() {
         super.onDestroy()
         pollingJob?.cancel()
