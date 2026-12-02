@@ -911,10 +911,6 @@ class MainActivity : AppCompatActivity() {
             registerReceiver(usbReceiver, filter)
         }
 
-        tabBtnDtc.setOnClickListener { selectTab(0) }
-        tabBtnLive.setOnClickListener { selectTab(1) }
-        tabBtnLog.setOnClickListener { selectTab(2) }
-
         btnConnect.setOnClickListener { requestUsbConnection() }
         btnDisconnect.setOnClickListener { disconnectEcu() }
         btnReadDtc.setOnClickListener { readFaultCodes() }
