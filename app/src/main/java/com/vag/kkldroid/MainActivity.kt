@@ -516,6 +516,7 @@ class MainActivity : AppCompatActivity() {
         mainMenuRow.addView(btnOpenDtc, LinearLayout.LayoutParams(0, dp(64), 1f).apply { rightMargin = dp(8) })
         mainMenuRow.addView(btnOpenLive, LinearLayout.LayoutParams(0, dp(64), 1f))
         root.addView(mainMenuRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        
 
         val logHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
