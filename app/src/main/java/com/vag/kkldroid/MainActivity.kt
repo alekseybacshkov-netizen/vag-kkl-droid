@@ -63,12 +63,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvEcuInfo: TextView
     private lateinit var spinnerModule: Spinner
 
-    private lateinit var tabBtnDtc: TextView
-    private lateinit var tabBtnLive: TextView
-    private lateinit var tabBtnLog: TextView
-    private lateinit var pageDtc: LinearLayout
-    private lateinit var pageLive: LinearLayout
-    private lateinit var pageLog: LinearLayout
+    private lateinit var screenDtcOverlay: LinearLayout
+    private lateinit var screenLiveOverlay: LinearLayout
 
     private lateinit var dtcListContainer: LinearLayout
     private lateinit var tvDtcSummary: TextView
@@ -79,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPollToggle: Button
     private lateinit var tvCellValues: List<TextView>
     private lateinit var tvCellLabels: List<TextView>
+    private lateinit var tvCellNorms: List<TextView>
     private lateinit var tvOutput: TextView
 
     private lateinit var boostOverlay: LinearLayout
@@ -278,7 +275,94 @@ class MainActivity : AppCompatActivity() {
         Triple(115, "115 — Давление наддува (Запрос / Факт)", listOf("Обороты", "Нагрузка ДВС", "Запрос наддува", "Факт наддува")),
         Triple(118, "118 — Темп. впуска / Клапан N75", listOf("Обороты", "Темп. впуска", "Скважность N75", "Факт наддува"))
     )
-
+    
+    private val awmGroupsNorms = mapOf(
+        1 to listOf(
+            "Норма ХХ (прогретый): 760–860 RPM",
+            "Норма рабочей температуры ОЖ: 85–102 °C",
+            "Норма лямбда-регулирования: от -10% до +10%",
+            "Битовые флаги готовности условий ХХ (11111111)"
+        ),
+        2 to listOf(
+            "Норма ХХ: 760–860 RPM; отсечка: ~6500 RPM",
+            "Расчётная нагрузка ДВС: 15–25% на ХХ, 150–180% под бустом",
+            "Время открытия форсунок на ХХ: 2.0–4.0 мс",
+            "Расход воздуха ДМРВ: 2.2–3.8 г/с на ХХ, ~130–145 г/с в пике (170 л.с.)"
+        ),
+        3 to listOf(
+            "Обороты коленвала: норма ХХ 760–860 RPM",
+            "Расход воздуха ДМРВ (G70): 2.2–3.8 г/с на ХХ",
+            "Угол открытия дроссельной заслонки: 1.5–4.5% на ХХ",
+            "Угол опережения зажигания (УОЗ): 6–15° BTDC на ХХ"
+        ),
+        4 to listOf(
+            "Обороты двигателя (RPM)",
+            "Напряжение бортсети (клемма 30): норма 13.6–14.4 V при работе ДВС",
+            "Температура охлаждающей жидкости (G62): 85–102 °C",
+            "Температура воздуха на впуске (G42): на 5–25 °C выше улицы"
+        ),
+        15 to listOf(
+            "Счётчик пропусков зажигания Цил. 1: норма 0",
+            "Счётчик пропусков зажигания Цил. 2: норма 0",
+            "Счётчик пропусков зажигания Цил. 3: норма 0",
+            "Общий счётчик пропусков (при >5–10 мигает Check Engine)"
+        ),
+        16 to listOf(
+            "Счётчик пропусков зажигания Цил. 4: норма 0",
+            "Резервное окно 2",
+            "Резервное окно 3",
+            "Общий счётчик пропусков воспламенения"
+        ),
+        20 to listOf(
+            "Откат УОЗ по детонации Цил. 1: норма 0° (допустимо до 3–4°)",
+            "Откат УОЗ по детонации Цил. 2: норма 0° (допустимо до 3–4°)",
+            "Откат УОЗ по детонации Цил. 3: норма 0° (допустимо до 3–4°)",
+            "Откат УОЗ по детонации Цил. 4: норма 0° (допустимо до 3–4°)"
+        ),
+        31 to listOf(
+            "Текущий состав смеси (широкополосный зонд B1 S1): ~1.000 на ХХ",
+            "Заданный ЭБУ состав смеси: 1.000 (круиз) / 0.80–0.85 (полный газ)",
+            "Резервное окно 3",
+            "Резервное окно 4"
+        ),
+        32 to listOf(
+            "Аддитив (смесь на ХХ): норма от -5% до +5% (>+8% = подсос воздуха)",
+            "Мультипликатив (под нагрузкой): норма от -8% до +8% (>+10% = нехватка топлива/ДМРВ)",
+            "Резервное окно 3",
+            "Резервное окно 4"
+        ),
+        60 to listOf(
+            "Датчик угла ДЗ 1 (G187): плавное изменение от ~12% до ~86%",
+            "Датчик угла ДЗ 2 (G188): встречный сигнал от ~88% до ~14%",
+            "Счётчик шагов адаптации (0..8)",
+            "Статус базовой установки: должно стать ADP OK"
+        ),
+        91 to listOf(
+            "Обороты двигателя (RPM)",
+            "Нагрузка двигателя (%)",
+            "Регулирование фаз: 0 = выкл (ХХ), 1 = активно (нагрузка)",
+            "Текущий сдвиг распредвала: 0° KW на ХХ, до +22° KW под нагрузкой"
+        ),
+        93 to listOf(
+            "Обороты двигателя (RPM)",
+            "Нагрузка двигателя (%)",
+            "Синхронизация валов (растяжение цепи ГРМ): норма от -6° до +6° KW",
+            "Резервное окно 4"
+        ),
+        115 to listOf(
+            "Обороты двигателя: пик наддува достигается к 2500–3500 RPM",
+            "Расчётная нагрузка двигателя (%)",
+            "Запрос наддува ЭБУ: ~1000 мбар (ХХ) / 1600–1750 мбар (сток пик)",
+            "Факт наддува во впуске (G31): должен совпадать с запросом ±50 мбар"
+        ),
+        118 to listOf(
+            "Обороты двигателя (RPM)",
+            "Температура воздуха после интеркулера: норма до 45–55 °C в жару",
+            "Тактирование клапана N75: 0% на ХХ, 60–85% при разгоне",
+            "Фактическое абсолютное давление наддува (мбар)"
+        )
+    )
+    
     private val awmOutputSteps = listOf(
         "Шаг 1: Реле топливного насоса (J17)",
         "Шаг 2: Форсунка цилиндра 1 (N30)",
@@ -412,27 +496,90 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(topCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        val tabBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            background = makeCardBg("#161B22", "#30363D", 12f)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-        }
-        fun makeTab(label: String): TextView = TextView(this).apply {
-            text = label
-            textSize = 12f
-            gravity = Gravity.CENTER
+        val mainMenuRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnOpenDtc = Button(this).apply {
+            text = "ОШИБКИ (DTC)"
+            textSize = 14f
+            setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(10), 0, dp(10))
+            background = makeCardBg("#161B22", "#DA3633", 14f)
+            setOnClickListener { screenDtcOverlay.visibility = View.VISIBLE }
         }
-        tabBtnDtc = makeTab("ОШИБКИ (DTC)")
-        tabBtnLive = makeTab("ПАРАМЕТРЫ")
-        tabBtnLog = makeTab("ЛОГ")
-        tabBar.addView(tabBtnDtc, LinearLayout.LayoutParams(0, -2, 1f))
-        tabBar.addView(tabBtnLive, LinearLayout.LayoutParams(0, -2, 1f))
-        tabBar.addView(tabBtnLog, LinearLayout.LayoutParams(0, -2, 0.8f))
-        root.addView(tabBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        val btnOpenLive = Button(this).apply {
+            text = "ПАРАМЕТРЫ\nИ СЕРВИС"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#161B22", "#1F6FEB", 14f)
+            setOnClickListener { screenLiveOverlay.visibility = View.VISIBLE }
+        }
+        mainMenuRow.addView(btnOpenDtc, LinearLayout.LayoutParams(0, dp(64), 1f).apply { rightMargin = dp(8) })
+        mainMenuRow.addView(btnOpenLive, LinearLayout.LayoutParams(0, dp(64), 1f))
+        root.addView(mainMenuRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
 
-        pageDtc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val logHeaderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tvLogLbl = TextView(this).apply {
+            text = "ЖУРНАЛ ОБМЕНА (ЛОГ)"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#8B949E"))
+        }
+        val btnClearLog = TextView(this).apply {
+            text = "ОЧИСТИТЬ"
+            textSize = 11f
+            setTextColor(Color.parseColor("#79C0FF"))
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+        }
+        logHeaderRow.addView(tvLogLbl, LinearLayout.LayoutParams(0, -2, 1f))
+        logHeaderRow.addView(btnClearLog)
+        root.addView(logHeaderRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+
+        tvOutput = TextView(this).apply {
+            text = "Готов к работе (USB KKL / BT ELM327)...\n"
+            textSize = 11f
+            setTextColor(Color.parseColor("#3FB950"))
+            background = makeCardBg("#090C10", "#21262D", 12f)
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            movementMethod = ScrollingMovementMethod()
+        }
+        root.addView(tvOutput, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val frameRoot = FrameLayout(this)
+        frameRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
+
+        screenDtcOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0D1117"))
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+            visibility = View.GONE
+            isClickable = true
+        }
+        val dtcTopBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnBackFromDtc = Button(this).apply {
+            text = "← НАЗАД"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            background = makeCardBg("#21262D", "#484F58", 10f)
+            setOnClickListener { screenDtcOverlay.visibility = View.GONE }
+        }
+        val tvDtcScreenTitle = TextView(this).apply {
+            text = "НЕИСПРАВНОСТИ (DTC)"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        dtcTopBar.addView(btnBackFromDtc, LinearLayout.LayoutParams(dp(96), dp(38)))
+        dtcTopBar.addView(tvDtcScreenTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        screenDtcOverlay.addView(dtcTopBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
         val dtcActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val btnReadDtc = Button(this).apply {
             text = "СЧИТАТЬ"
@@ -457,7 +604,7 @@ class MainActivity : AppCompatActivity() {
         dtcActions.addView(btnReadDtc, LinearLayout.LayoutParams(0, dp(42), 1.2f).apply { rightMargin = dp(6) })
         dtcActions.addView(btnClearDtc, LinearLayout.LayoutParams(0, dp(42), 1.1f).apply { rightMargin = dp(6) })
         dtcActions.addView(btnCopyDtc, LinearLayout.LayoutParams(0, dp(42), 0.9f))
-        pageDtc.addView(dtcActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        screenDtcOverlay.addView(dtcActions, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         tvDtcSummary = TextView(this).apply {
             text = "Нажмите «Считать» для проверки неисправностей"
@@ -465,17 +612,45 @@ class MainActivity : AppCompatActivity() {
             setTextColor(Color.parseColor("#8B949E"))
             setPadding(dp(4), 0, dp(4), dp(6))
         }
-        pageDtc.addView(tvDtcSummary)
+        screenDtcOverlay.addView(tvDtcSummary)
 
         val dtcScroll = ScrollView(this)
         dtcListContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         dtcScroll.addView(dtcListContainer)
-        pageDtc.addView(dtcScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(pageDtc, LinearLayout.LayoutParams(-1, 0, 1f))
-        pageLive = LinearLayout(this).apply {
+        screenDtcOverlay.addView(dtcScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        frameRoot.addView(screenDtcOverlay, FrameLayout.LayoutParams(-1, -1))
+                screenLiveOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0D1117"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
             visibility = View.GONE
+            isClickable = true
         }
+        val liveTopBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnBackFromLive = Button(this).apply {
+            text = "← НАЗАД"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            background = makeCardBg("#21262D", "#484F58", 10f)
+            setOnClickListener {
+                pollingJob?.cancel()
+                btnPollToggle.text = "СТАРТ ОПРОСА"
+                screenLiveOverlay.visibility = View.GONE
+            }
+        }
+        val tvLiveScreenTitle = TextView(this).apply {
+            text = "ПАРАМЕТРЫ И СЕРВИС"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        liveTopBar.addView(btnBackFromLive, LinearLayout.LayoutParams(dp(92), dp(36)))
+        liveTopBar.addView(tvLiveScreenTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        screenLiveOverlay.addView(liveTopBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
         val grpControlRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -509,11 +684,11 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             background = makeCardBg("#1F6FEB", "#388BFD", 10f)
         }
-        grpControlRow.addView(btnMinus, LinearLayout.LayoutParams(dp(46), dp(44)).apply { rightMargin = dp(6) })
-        grpControlRow.addView(etGroup, LinearLayout.LayoutParams(dp(76), dp(44)).apply { rightMargin = dp(6) })
-        grpControlRow.addView(btnPlus, LinearLayout.LayoutParams(dp(46), dp(44)).apply { rightMargin = dp(8) })
-        grpControlRow.addView(btnPollToggle, LinearLayout.LayoutParams(0, dp(44), 1f))
-        pageLive.addView(grpControlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        grpControlRow.addView(btnMinus, LinearLayout.LayoutParams(dp(44), dp(42)).apply { rightMargin = dp(6) })
+        grpControlRow.addView(etGroup, LinearLayout.LayoutParams(dp(72), dp(42)).apply { rightMargin = dp(6) })
+        grpControlRow.addView(btnPlus, LinearLayout.LayoutParams(dp(44), dp(42)).apply { rightMargin = dp(8) })
+        grpControlRow.addView(btnPollToggle, LinearLayout.LayoutParams(0, dp(42), 1f))
+        screenLiveOverlay.addView(grpControlRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
 
         val presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val presets = listOf(
@@ -530,7 +705,7 @@ class MainActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 setTextColor(Color.parseColor("#79C0FF"))
                 background = makeCardBg("#161B22", "#30363D", 8f)
-                setPadding(dp(4), dp(7), dp(4), dp(7))
+                setPadding(dp(3), dp(7), dp(3), dp(7))
                 setOnClickListener {
                     etGroup.setText(num.toString().padStart(3, '0'))
                     if (pollingJob?.isActive == true) {
@@ -541,115 +716,103 @@ class MainActivity : AppCompatActivity() {
             }
             presetRow.addView(chip, LinearLayout.LayoutParams(0, -2, 1f).apply { rightMargin = dp(4) })
         }
-        pageLive.addView(presetRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        screenLiveOverlay.addView(presetRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
+        val liveContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val valList = mutableListOf<TextView>()
         val lblList = mutableListOf<TextView>()
-        for (rowIdx in 0..1) {
-            val gridRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            for (colIdx in 0..1) {
-                val idx = rowIdx * 2 + colIdx
-                val cellCard = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    background = makeCardBg("#161B22", "#263238", 14f)
-                    setPadding(dp(10), dp(12), dp(10), dp(12))
-                }
-                val lbl = TextView(this).apply {
-                    text = "ОКНО ${idx + 1}"
-                    textSize = 11f
-                    setTextColor(Color.parseColor("#8B949E"))
-                    gravity = Gravity.CENTER
-                }
-                val vTxt = TextView(this).apply {
-                    text = "---"
-                    textSize = 20f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#58A6FF"))
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(4), 0, 0)
-                }
-                lblList.add(lbl)
-                valList.add(vTxt)
-                cellCard.addView(lbl)
-                cellCard.addView(vTxt)
-                gridRow.addView(cellCard, LinearLayout.LayoutParams(0, dp(92), 1f).apply {
-                    if (colIdx == 0) rightMargin = dp(8)
-                })
+        val normList = mutableListOf<TextView>()
+
+        for (idx in 0 until 4) {
+            val cellCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeCardBg("#161B22", "#263238", 14f)
+                setPadding(dp(14), dp(12), dp(14), dp(12))
             }
-            pageLive.addView(gridRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+            val topLine = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val lbl = TextView(this).apply {
+                text = "ОКНО ${idx + 1}"
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E6EDF3"))
+            }
+            val vTxt = TextView(this).apply {
+                text = "---"
+                textSize = 22f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#58A6FF"))
+                gravity = Gravity.END
+            }
+            topLine.addView(lbl, LinearLayout.LayoutParams(0, -2, 1.3f))
+            topLine.addView(vTxt, LinearLayout.LayoutParams(0, -2, 1f))
+            cellCard.addView(topLine)
+
+            val normTxt = TextView(this).apply {
+                text = "Выберите группу или запустите опрос для просмотра нормы"
+                textSize = 12f
+                setTextColor(Color.parseColor("#8B949E"))
+                setPadding(0, dp(6), 0, 0)
+            }
+            cellCard.addView(normTxt)
+
+            lblList.add(lbl)
+            valList.add(vTxt)
+            normList.add(normTxt)
+            liveContent.addView(cellCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         }
         tvCellValues = valList
         tvCellLabels = lblList
+        tvCellNorms = normList
 
         val btnFullBoost = Button(this).apply {
             text = "НАДДУВ ВО ВЕСЬ ЭКРАН (ГРУППА 115)"
-            textSize = 12f
+            textSize = 13f
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
-            background = makeCardBg("#1F6FEB", "#58A6FF", 10f)
+            background = makeCardBg("#1F6FEB", "#58A6FF", 12f)
             setOnClickListener { openFullScreenBoost() }
         }
-        pageLive.addView(btnFullBoost, LinearLayout.LayoutParams(-1, dp(42)).apply { topMargin = dp(2) })
+        liveContent.addView(btnFullBoost, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(4) })
 
         val btnTba060 = Button(this).apply {
             text = "АДАПТАЦИЯ ДРОССЕЛЬНОЙ ЗАСЛОНКИ (060)"
-            textSize = 12f
+            textSize = 13f
             setTextColor(Color.parseColor("#79C0FF"))
             setTypeface(null, Typeface.BOLD)
-            background = makeCardBg("#161B22", "#388BFD", 10f)
+            background = makeCardBg("#161B22", "#388BFD", 12f)
             setOnClickListener { confirmThrottleAdaptation060() }
         }
-        pageLive.addView(btnTba060, LinearLayout.LayoutParams(-1, dp(40)).apply { topMargin = dp(6) })
-                val extraToolsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        liveContent.addView(btnTba060, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(8) })
+
+        val extraToolsRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val btnGroupCatalog = Button(this).apply {
             text = "ГРУППЫ 1.8T"
-            textSize = 12f
+            textSize = 13f
             setTextColor(Color.parseColor("#E6EDF3"))
             setTypeface(null, Typeface.BOLD)
-            background = makeCardBg("#21262D", "#484F58", 10f)
+            background = makeCardBg("#21262D", "#484F58", 12f)
             setOnClickListener { showAwmGroupsDialog() }
         }
         val btnOutputTests = Button(this).apply {
             text = "ТЕСТ ИСПОЛНИТЕЛЕЙ"
-            textSize = 12f
+            textSize = 13f
             setTextColor(Color.parseColor("#E3B341"))
             setTypeface(null, Typeface.BOLD)
-            background = makeCardBg("#161B22", "#D29922", 10f)
+            background = makeCardBg("#161B22", "#D29922", 12f)
             setOnClickListener { openOutputTestDialog() }
         }
-        extraToolsRow.addView(btnGroupCatalog, LinearLayout.LayoutParams(0, dp(40), 1f).apply { rightMargin = dp(6) })
-        extraToolsRow.addView(btnOutputTests, LinearLayout.LayoutParams(0, dp(40), 1.3f))
-        pageLive.addView(extraToolsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
-        root.addView(pageLive, LinearLayout.LayoutParams(-1, 0, 1f))
+        extraToolsRow.addView(btnGroupCatalog, LinearLayout.LayoutParams(0, dp(46), 1f).apply { rightMargin = dp(8) })
+        extraToolsRow.addView(btnOutputTests, LinearLayout.LayoutParams(0, dp(46), 1.3f))
+        liveContent.addView(extraToolsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(18) })
 
-        pageLog = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-        val btnClearLog = Button(this).apply {
-            text = "ОЧИСТИТЬ ЛОГ"
-            textSize = 12f
-            setTextColor(Color.parseColor("#C9D1D9"))
-            background = makeCardBg("#21262D", "#38424D", 10f)
-        }
-        pageLog.addView(btnClearLog, LinearLayout.LayoutParams(-1, dp(38)).apply { bottomMargin = dp(6) })
-
-        tvOutput = TextView(this).apply {
-            text = "Готов к работе (CH340 Safe Mode)...\n"
-            textSize = 11f
-            setTextColor(Color.parseColor("#3FB950"))
-            background = makeCardBg("#090C10", "#21262D", 12f)
-            typeface = Typeface.MONOSPACE
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            movementMethod = ScrollingMovementMethod()
-        }
-        pageLog.addView(tvOutput, LinearLayout.LayoutParams(-1, 0, 1f))
-        root.addView(pageLog, LinearLayout.LayoutParams(-1, 0, 1f))
-                val frameRoot = FrameLayout(this)
-        frameRoot.addView(root, FrameLayout.LayoutParams(-1, -1))
+        val liveScroll = ScrollView(this).apply { addView(liveContent) }
+        screenLiveOverlay.addView(liveScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        frameRoot.addView(screenLiveOverlay, FrameLayout.LayoutParams(-1, -1))
         
-        boostOverlay = LinearLayout(this).apply {
+            boostOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.parseColor("#080B10"))
@@ -1718,9 +1881,12 @@ class MainActivity : AppCompatActivity() {
     private suspend fun parseVagTriplets(data: ByteArray) {
         val gNum = etGroup.text.toString().toIntOrNull() ?: -1
         val customLabels = awmGroupsPresets.firstOrNull { it.first == gNum }?.third
+        val customNorms = awmGroupsNorms[gNum]
 
         val vals = Array(4) { "---" }
         val lbls = Array(4) { i -> customLabels?.getOrNull(i) ?: "ОКНО ${i + 1}" }
+        val norms = Array(4) { i -> customNorms?.getOrNull(i) ?: "Измеряемый параметр блока (канал ${gNum.toString().padStart(3, '0')})" }
+
         for (i in 0 until 4) {
             val off = i * 3
             if (off + 2 < data.size) {
@@ -1736,6 +1902,7 @@ class MainActivity : AppCompatActivity() {
             for (i in 0..3) {
                 tvCellValues[i].text = vals[i]
                 tvCellLabels[i].text = lbls[i]
+                tvCellNorms[i].text = norms[i]
             }
         }
     }
@@ -1912,6 +2079,7 @@ class MainActivity : AppCompatActivity() {
                 val selected = awmGroupsPresets[which]
                 etGroup.setText(selected.first.toString().padStart(3, '0'))
                 for (i in 0..3) {
+                    tvCellNorms[i].text = awmGroupsNorms[selected.first]?.getOrNull(i) ?: ""
                     tvCellLabels[i].text = selected.third[i]
                     tvCellValues[i].text = "---"
                 }
