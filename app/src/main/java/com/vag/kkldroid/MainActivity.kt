@@ -902,7 +902,6 @@ class MainActivity : AppCompatActivity() {
 
         frameRoot.addView(boostOverlay, FrameLayout.LayoutParams(-1, -1))
         setContentView(frameRoot)
-        selectTab(0)
 
         val filter = IntentFilter(ACTION_USB_PERMISSION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
