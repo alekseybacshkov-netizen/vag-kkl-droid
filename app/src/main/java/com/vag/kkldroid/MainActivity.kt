@@ -494,30 +494,35 @@ class MainActivity : AppCompatActivity() {
         connBtnRow.addView(btnDisconnect, LinearLayout.LayoutParams(0, dp(42), 1f))
         topCard.addView(connBtnRow)
 
-        root.addView(topCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
-
-        val mainMenuRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val mainMenuRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val btnOpenDtc = Button(this).apply {
             text = "ОШИБКИ (DTC)"
-            textSize = 14f
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
             background = makeCardBg("#161B22", "#DA3633", 14f)
             setOnClickListener { screenDtcOverlay.visibility = View.VISIBLE }
         }
         val btnOpenLive = Button(this).apply {
-            text = "ПАРАМЕТРЫ\nИ СЕРВИС"
-            textSize = 14f
+            text = "ПАРАМЕТРЫ"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(8), 0)
             setTextColor(Color.WHITE)
             setTypeface(null, Typeface.BOLD)
             background = makeCardBg("#161B22", "#1F6FEB", 14f)
             setOnClickListener { screenLiveOverlay.visibility = View.VISIBLE }
         }
-        mainMenuRow.addView(btnOpenDtc, LinearLayout.LayoutParams(0, dp(64), 1f).apply { rightMargin = dp(8) })
-        mainMenuRow.addView(btnOpenLive, LinearLayout.LayoutParams(0, dp(64), 1f))
+        mainMenuRow.addView(btnOpenDtc, LinearLayout.LayoutParams(0, dp(56), 1f).apply { rightMargin = dp(8) })
+        mainMenuRow.addView(btnOpenLive, LinearLayout.LayoutParams(0, dp(56), 1f))
         root.addView(mainMenuRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         
-
+        
         val logHeaderRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
