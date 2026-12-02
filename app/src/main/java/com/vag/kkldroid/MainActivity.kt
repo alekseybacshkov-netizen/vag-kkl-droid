@@ -1514,7 +1514,7 @@ class MainActivity : AppCompatActivity() {
             lastDtcReport = reportLines.joinToString("\n")
         }
     }
-        private fun readFaultCodes() {
+    private fun readFaultCodes() {
         if (!isConnectedToEcu) {
             Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
             return
@@ -1523,25 +1523,19 @@ class MainActivity : AppCompatActivity() {
         btnPollToggle.text = "СТАРТ ОПРОСА"
         scope.launch(Dispatchers.IO) {
             val found = mutableListOf<Triple<String, Boolean, String>>()
+            val seenCodes = mutableSetOf<String>()
+
             if (activeProtocol == "KWP2000") {
-                val resp = sendKwp2000Payload(byteArrayOf(0x18, 0x00, 0xFF.toByte(), 0x00))
-                val idx = resp.indexOf(0x58.toByte())
-                if (idx != -1 && resp.size > idx + 1) {
-                    val count = resp[idx + 1].toInt() and 0xFF
-                    var pos = idx + 2
-                    for (i in 0 until count) {
-                        if (pos + 2 < resp.size) {
-                            val hi = resp[pos].toInt() and 0xFF
-                            val lo = resp[pos + 1].toInt() and 0xFF
-                            val st = resp[pos + 2].toInt() and 0xFF
-                            val pCode = formatObdPCode(hi, lo)
-                            val isInterm = ((st and 0x04) != 0) || ((st and 0x80) != 0 && (st and 0x01) == 0)
-                            found.add(Triple(pCode, !isInterm, vagDtcDict[pCode] ?: "Ошибка VAG (статус %02X)".format(st)))
-                            pos += 3
-                        }
-                    }
-                    renderDtcCards(found)
-                }
+                // 1. Основной запрос всех ошибок (подтверждённые + спорадические)
+                val mainResp = sendKwp2000Payload(byteArrayOf(0x18, 0x00, 0xFF.toByte(), 0x00))
+                parseKwp2000DtcBuffer(mainResp, isPendingPass = false, found = found, seenCodes = seenCodes)
+
+                // 2. Дополнительный запрос ожидающих (Pending) однократных ошибок
+                delay(40)
+                val pendResp = sendKwp2000Payload(byteArrayOf(0x18, 0x02, 0xFF.toByte(), 0x00))
+                parseKwp2000DtcBuffer(pendResp, isPendingPass = true, found = found, seenCodes = seenCodes)
+
+                renderDtcCards(found)
             } else if (activeProtocol == "KWP1281") {
                 val port = usbPort ?: return@launch
                 while (!isBusy.compareAndSet(false, true)) delay(10)
@@ -1575,7 +1569,48 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun formatObdPCode(hi: Int, lo: Int): String {
+    private fun parseKwp2000DtcBuffer(
+        resp: ByteArray,
+        isPendingPass: Boolean,
+        found: MutableList<Triple<String, Boolean, String>>,
+        seenCodes: MutableSet<String>
+    ) {
+        var searchFrom = 0
+        while (searchFrom < resp.size) {
+            val idx = resp.drop(searchFrom).indexOf(0x58.toByte())
+            if (idx == -1) break
+            val absIdx = searchFrom + idx
+            if (absIdx + 1 >= resp.size) break
+
+            val count = resp[absIdx + 1].toInt() and 0xFF
+            var pos = absIdx + 2
+            for (i in 0 until count) {
+                if (pos + 2 < resp.size) {
+                    val hi = resp[pos].toInt() and 0xFF
+                    val lo = resp[pos + 1].toInt() and 0xFF
+                    val st = resp[pos + 2].toInt() and 0xFF
+
+                    val codeStr = formatObdOrVagCode(hi, lo)
+                    if (seenCodes.add(codeStr)) {
+                        val isInterm = isPendingPass || ((st and 0x04) != 0) || ((st and 0x80) != 0 && (st and 0x01) == 0)
+                        val baseDesc = vagDtcDict[codeStr] ?: "Ошибка VAG (статус %02X)".format(st)
+                        val fullDesc = if (isPendingPass) "[ОЖИДАЮЩАЯ / PENDING] $baseDesc" else baseDesc
+                        found.add(Triple(codeStr, !isInterm, fullDesc))
+                    }
+                    pos += 3
+                }
+            }
+            searchFrom = pos.coerceAtLeast(absIdx + 2)
+        }
+    }
+
+    private fun formatObdOrVagCode(hi: Int, lo: Int): String {
+        val raw16 = (hi shl 8) or lo
+        // Заводские 5-значные коды VAG без стандартного P-аналога (диапазон 16384..19999 / 0x4000..0x4E1F)
+        if (raw16 in 0x4000..0x4E1F && (hi and 0x30) >= 0x20) {
+            val vag5 = raw16.toString().padStart(5, '0')
+            if (vagDtcDict.containsKey(vag5)) return vag5
+        }
         val prefix = when ((hi shr 6) and 0x03) {
             0 -> "P"
             1 -> "C"
@@ -1584,7 +1619,7 @@ class MainActivity : AppCompatActivity() {
         }
         return String.format(Locale.US, "%s%d%X%X%X", prefix, (hi shr 4) and 0x03, hi and 0x0F, (lo shr 4) and 0x0F, lo and 0x0F)
     }
-
+    
     private fun confirmClearFaultCodes() {
         if (!isConnectedToEcu) {
             Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
