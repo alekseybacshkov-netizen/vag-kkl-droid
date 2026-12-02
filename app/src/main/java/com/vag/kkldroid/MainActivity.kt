@@ -494,6 +494,8 @@ class MainActivity : AppCompatActivity() {
         connBtnRow.addView(btnDisconnect, LinearLayout.LayoutParams(0, dp(42), 1f))
         topCard.addView(connBtnRow)
 
+        root.addView(topCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
         val mainMenuRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
