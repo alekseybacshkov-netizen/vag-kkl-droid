@@ -923,22 +923,6 @@ class MainActivity : AppCompatActivity() {
         btnPlus.setOnClickListener { stepGroup(1) }
     }
 
-    private fun selectTab(idx: Int) {
-        pageDtc.visibility = if (idx == 0) View.VISIBLE else View.GONE
-        pageLive.visibility = if (idx == 1) View.VISIBLE else View.GONE
-        pageLog.visibility = if (idx == 2) View.VISIBLE else View.GONE
-
-        val tabs = listOf(tabBtnDtc, tabBtnLive, tabBtnLog)
-        for (i in tabs.indices) {
-            if (i == idx) {
-                tabs[i].background = makeCardBg("#1F6FEB", "#388BFD", 9f)
-                tabs[i].setTextColor(Color.WHITE)
-            } else {
-                tabs[i].background = null
-                tabs[i].setTextColor(Color.parseColor("#8B949E"))
-            }
-        }
-    }
 
     private fun stepGroup(delta: Int) {
         val cur = (etGroup.text.toString().toIntOrNull() ?: 1) + delta
