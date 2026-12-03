@@ -362,6 +362,74 @@ class MainActivity : AppCompatActivity() {
             "Фактическое абсолютное давление наддува (мбар)"
         )
     )
+    private val tcu5hp19Presets = listOf(
+        Triple(1, "001 — Валы АКПП / Текущая передача", listOf("Обороты ДВС", "Входной вал (турб.)", "Выходной вал", "Текущая передача")),
+        Triple(2, "002 — Селектор F125 / Напряжение / Скорость", listOf("Положение селектора", "Переключатель F125", "Напряжение АКПП", "Скорость авто")),
+        Triple(3, "003 — Педаль газа / Крутящий момент", listOf("Угол педали газа", "Нагрузка / Момент", "Выключатель тормоза", "Режим Tiptronic")),
+        Triple(4, "004 — Температура масла ATF / Блокировка ГДТ", listOf("Температура ATF", "Состояние ГДТ", "Проскальзывание ГДТ", "Ток клапана N218")),
+        Triple(5, "005 — Гидротрансформатор (Детально)", listOf("Обороты ДВС", "Обороты турбины", "Проскальзывание ГДТ", "Температура ATF")),
+        Triple(6, "006 — Главный регулятор давления (EDS 1)", listOf("Ток регулятора N215", "Заданное давление", "Передача", "Температура ATF")),
+        Triple(7, "007 — Адаптивная программа (DSP) / Кик-даун", listOf("Фактор стиля езды", "Режим программы", "Выключатель KickDown", "Уклон / Нагрузка")),
+        Triple(8, "008 — Соленоиды переключения (MV1 / MV2 / MV3)", listOf("Соленоид 1 (N88)", "Соленоид 2 (N89)", "Соленоид 3 (N90)", "Блокировка селектора")),
+        Triple(9, "009 — Регуляторы муфт (EDS 2 / EDS 3 / EDS 4)", listOf("Ток EDS 2 (N216)", "Ток EDS 3 (N217)", "Ток EDS 4 (N218)", "Напряжение клапанов"))
+    )
+
+    private val tcu5hp19Norms = mapOf(
+        1 to listOf(
+            "Обороты коленвала двигателя (норма ХХ: 760–860 RPM)",
+            "Обороты турбинного колеса ГДТ: на P/N ≈ оборотам ДВС, на D при тормозе = 0 RPM",
+            "Обороты выходного вала АКПП: 0 RPM на месте, пропорциональны скорости в движении",
+            "Фактически включённая передача: P/N, R, 1, 2, 3, 4 или 5"
+        ),
+        2 to listOf(
+            "Положение рычага селектора: P, R, N, D, 4, 3, 2",
+            "4-битный код датчика F125 (проверка исправности контактов селектора)",
+            "Напряжение питания ЭБУ АКПП (клемма 15): норма 13.5–14.4 V при заведённом ДВС",
+            "Скорость автомобиля по датчику АКПП (G38), км/ч"
+        ),
+        3 to listOf(
+            "Положение педали акселератора от ЭБУ двигателя: 0% (отпущена) .. 100% (полный газ)",
+            "Расчётный крутящий момент двигателя, передаваемый по шине CAN (Нм)",
+            "Сигнал лягушки тормоза (F): 0 = отпущен, 1 = нажат (разблокировка селектора P/N)",
+            "Кнопки ручного режима Tiptronic (+ / − на кулисе или руле)"
+        ),
+        4 to listOf(
+            "Уровень ATF проверять строго при 35–45 °C! Рабочая темп.: 70–105 °C (перегрев >125 °C)",
+            "Режим муфты блокировки ГДТ: Open (разомкнута), Regul. (пробуксовка), Closed (замкнута)",
+            "Проскальзывание ГДТ: при статусе Closed должно быть 0–30 RPM (если >60 — износ фрикциона ГДТ)",
+            "Ток клапана управления блокировкой ГДТ (N218): ~0.05 А (Open) .. ~0.85 А (Closed)"
+        ),
+        5 to listOf(
+            "Обороты коленвала двигателя (RPM)",
+            "Обороты входного вала коробки передач (после гидротрансформатора)",
+            "Разница (ДВС − Турбина): при заблокированном ГДТ на трассе норма 0–25 RPM",
+            "Температура трансмиссионного масла ATF (°C)"
+        ),
+        6 to listOf(
+            "Ток главного регулятора линейного давления (N215): ~0.85 А на ХХ (мин. давление) .. 0.05 А (макс. давление)",
+            "Расчётное давление в главной магистрали АКПП",
+            "Текущая передача",
+            "Температура масла ATF (°C)"
+        ),
+        7 to listOf(
+            "Коэффициент адаптации стиля вождения DSP (от спокойного до спортивного)",
+            "Активная карта переключений (Эконом / Спорт / Прогрев катализатора / Горный режим)",
+            "Состояние кнопки Kick-Down под педалью газа",
+            "Расчётное сопротивление движению (подъём / загрузка автомобиля)"
+        ),
+        8 to listOf(
+            "Состояние электромагнитного клапана 1 (0 = выкл, 1 = вкл)",
+            "Состояние электромагнитного клапана 2 (0 = выкл, 1 = вкл)",
+            "Состояние электромагнитного клапана 3 (0 = выкл, 1 = вкл)",
+            "Состояние электромагнита блокировки рычага селектора Shift-Lock (N110)"
+        ),
+        9 to listOf(
+            "Ток регулятора давления тормоза/муфты EDS 2 (N216), Ампер",
+            "Ток регулятора давления тормоза/муфты EDS 3 (N217), Ампер",
+            "Ток регулятора блокировки ГДТ EDS 4 (N218), Ампер",
+            "Опорное напряжение питания соленоидов в гидроблоке (V)"
+        )
+    )
     
     private val awmOutputSteps = listOf(
         "Шаг 1: Реле топливного насоса (J17)",
@@ -1867,13 +1935,17 @@ class MainActivity : AppCompatActivity() {
 
     private suspend fun parseVagTriplets(data: ByteArray) {
         val gNum = etGroup.text.toString().toIntOrNull() ?: -1
-        val customLabels = awmGroupsPresets.firstOrNull { it.first == gNum }?.third
-        val customNorms = awmGroupsNorms[gNum]
+        val isTcu = (spinnerModule.selectedItemPosition == 1)
+        val presetsSource = if (isTcu) tcu5hp19Presets else awmGroupsPresets
+        val normsSource = if (isTcu) tcu5hp19Norms else awmGroupsNorms
+
+        val customLabels = presetsSource.firstOrNull { it.first == gNum }?.third
+        val customNorms = normsSource[gNum]
 
         val vals = Array(4) { "---" }
         val lbls = Array(4) { i -> customLabels?.getOrNull(i) ?: "ОКНО ${i + 1}" }
         val norms = Array(4) { i -> customNorms?.getOrNull(i) ?: "Измеряемый параметр блока (канал ${gNum.toString().padStart(3, '0')})" }
-
+        
         for (i in 0 until 4) {
             val off = i * 3
             if (off + 2 < data.size) {
@@ -2059,16 +2131,21 @@ class MainActivity : AppCompatActivity() {
     }
     
     private fun showAwmGroupsDialog() {
-        val titles = awmGroupsPresets.map { it.second }.toTypedArray()
+        val isTcu = (spinnerModule.selectedItemPosition == 1)
+        val presetsSource = if (isTcu) tcu5hp19Presets else awmGroupsPresets
+        val normsSource = if (isTcu) tcu5hp19Norms else awmGroupsNorms
+        val dialogTitle = if (isTcu) "Измеряемые группы АКПП (ZF 5HP19)" else "Измеряемые группы ДВС (1.8T AWM)"
+
+        val titles = presetsSource.map { it.second }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("Измеряемые группы 1.8T AWM")
+            .setTitle(dialogTitle)
             .setItems(titles) { _, which ->
-                val selected = awmGroupsPresets[which]
+                val selected = presetsSource[which]
                 etGroup.setText(selected.first.toString().padStart(3, '0'))
                 for (i in 0..3) {
-                    tvCellNorms[i].text = awmGroupsNorms[selected.first]?.getOrNull(i) ?: ""
                     tvCellLabels[i].text = selected.third[i]
                     tvCellValues[i].text = "---"
+                    tvCellNorms[i].text = normsSource[selected.first]?.getOrNull(i) ?: ""
                 }
                 if (isConnectedToEcu) {
                     pollingJob?.cancel()
