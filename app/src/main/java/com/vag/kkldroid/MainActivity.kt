@@ -2369,6 +2369,17 @@ class MainActivity : AppCompatActivity() {
             log("Тест исполнителей завершён.")
         }
     }
+
+    private fun dpToPx(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun makeBoxBg(fillHex: String, strokeHex: String, radiusDp: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(fillHex))
+            setStroke(dpToPx(1), Color.parseColor(strokeHex))
+            cornerRadius = radiusDp * resources.displayMetrics.density
+        }
+    }
+
     private fun refreshLoggerQueueUi() {
         loggerQueueContainer.removeAllViews()
         val isTcu = (spinnerModule.selectedItemPosition == 1)
@@ -2379,7 +2390,7 @@ class MainActivity : AppCompatActivity() {
                 text = "Список пуст. Нажмите «+ ДОБАВИТЬ ГРУППУ»."
                 textSize = 13f
                 setTextColor(Color.parseColor("#8B949E"))
-                setPadding(dp(8), dp(12), dp(8), dp(12))
+                setPadding(dpToPx(8), dpToPx(12), dpToPx(8), dpToPx(12))
             }
             loggerQueueContainer.addView(emptyTxt)
             return
@@ -2392,8 +2403,8 @@ class MainActivity : AppCompatActivity() {
             val rowCard = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = makeCardBg("#161B22", "#30363D", 10f)
-                setPadding(dp(10), dp(6), dp(8), dp(6))
+                background = makeBoxBg("#161B22", "#30363D", 10f)
+                setPadding(dpToPx(10), dpToPx(6), dpToPx(8), dpToPx(6))
             }
 
             val tvTitle = TextView(this).apply {
@@ -2406,7 +2417,7 @@ class MainActivity : AppCompatActivity() {
                 text = "↑"
                 textSize = 13f
                 setTextColor(Color.WHITE)
-                background = makeCardBg("#21262D", "#484F58", 8f)
+                background = makeBoxBg("#21262D", "#484F58", 8f)
                 setOnClickListener {
                     if (!isMultiLogging && index > 0) {
                         val item = selectedLogGroups.removeAt(index)
@@ -2420,7 +2431,7 @@ class MainActivity : AppCompatActivity() {
                 text = "↓"
                 textSize = 13f
                 setTextColor(Color.WHITE)
-                background = makeCardBg("#21262D", "#484F58", 8f)
+                background = makeBoxBg("#21262D", "#484F58", 8f)
                 setOnClickListener {
                     if (!isMultiLogging && index < selectedLogGroups.size - 1) {
                         val item = selectedLogGroups.removeAt(index)
@@ -2434,7 +2445,7 @@ class MainActivity : AppCompatActivity() {
                 text = "✕"
                 textSize = 12f
                 setTextColor(Color.parseColor("#FF7B72"))
-                background = makeCardBg("#21262D", "#DA3633", 8f)
+                background = makeBoxBg("#21262D", "#DA3633", 8f)
                 setOnClickListener {
                     if (!isMultiLogging) {
                         selectedLogGroups.removeAt(index)
@@ -2444,11 +2455,11 @@ class MainActivity : AppCompatActivity() {
             }
 
             rowCard.addView(tvTitle, LinearLayout.LayoutParams(0, -2, 1f))
-            rowCard.addView(btnUp, LinearLayout.LayoutParams(dp(36), dp(34)).apply { rightMargin = dp(4) })
-            rowCard.addView(btnDown, LinearLayout.LayoutParams(dp(36), dp(34)).apply { rightMargin = dp(4) })
-            rowCard.addView(btnDel, LinearLayout.LayoutParams(dp(36), dp(34)))
+            rowCard.addView(btnUp, LinearLayout.LayoutParams(dpToPx(36), dpToPx(34)).apply { rightMargin = dpToPx(4) })
+            rowCard.addView(btnDown, LinearLayout.LayoutParams(dpToPx(36), dpToPx(34)).apply { rightMargin = dpToPx(4) })
+            rowCard.addView(btnDel, LinearLayout.LayoutParams(dpToPx(36), dpToPx(34)))
 
-            loggerQueueContainer.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+            loggerQueueContainer.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dpToPx(6) })
         }
     }
 
@@ -2505,8 +2516,8 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Закрыть", null)
             .show()
     }
-
-    private fun startMultiGroupLogging() {
+    
+     private fun startMultiGroupLogging() {
         if (!isConnectedToEcu) {
             Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
             return
@@ -2536,7 +2547,7 @@ class MainActivity : AppCompatActivity() {
         multiCsvRows.add(headerCols.joinToString(";"))
 
         btnMultiLogToggle.text = "СТОП И СОХРАНИТЬ (0 строк)"
-        btnMultiLogToggle.background = makeCardBg("#B62324", "#FF7B72", 12f)
+        btnMultiLogToggle.background = makeBoxBg("#B62324", "#FF7B72", 12f)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val groupsSnapshot = selectedLogGroups.toList()
@@ -2606,6 +2617,64 @@ class MainActivity : AppCompatActivity() {
     private fun stopAndSaveMultiLog() {
         isMultiLogging = false
         multiLogJob?.cancel()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        btnMultiLogToggle.text = "НАЧАТЬ ЗАПИСЬ В ДОКУМЕНТЫ"
+        btnMultiLogToggle.background = makeBoxBg("#238636", "#2EA043", 12f)
+
+        if (multiCsvRows.size <= 1) {
+            Toast.makeText(this, "Нет записанных строк", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
+        val grpTag = selectedLogGroups.take(4).joinToString("-") { it.toString().padStart(3, '0') }
+        val fileName = "VAG_LOG_${grpTag}_$stamp.csv"
+
+        val bom = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte())
+        val contentBytes = bom + multiCsvRows.joinToString("\r\n").toByteArray(Charsets.UTF_8)
+
+        try {
+            var savedLocation = "Документы/VAG_Logs/$fileName"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "text/csv")
+                    put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOCUMENTS + "/VAG_Logs")
+                }
+                val uri = contentResolver.insert(android.provider.MediaStore.Files.getContentUri("external"), values)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { it.write(contentBytes) }
+                }
+            } else {
+                val docsDir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOCUMENTS), "VAG_Logs")
+                docsDir.mkdirs()
+                val file = java.io.File(docsDir, fileName)
+                file.writeBytes(contentBytes)
+                savedLocation = file.absolutePath
+            }
+
+            val totalRows = multiCsvRows.size - 1
+            log("Мульти-лог сохранён: $savedLocation ($totalRows строк)")
+
+            AlertDialog.Builder(this)
+                .setTitle("Лог сохранён в Документы!")
+                .setMessage("Путь: $savedLocation\nЗаписано строк: $totalRows\nГрупп в каждом ряду: ${selectedLogGroups.size}")
+                .setPositiveButton("Отправить в мессенджер") { _, _ ->
+                    val shareText = multiCsvRows.take(150).joinToString("\n")
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, fileName)
+                        putExtra(Intent.EXTRA_TEXT, shareText)
+                    }
+                    startActivity(Intent.createChooser(sendIntent, "Поделиться CSV-логом"))
+                }
+                .setNegativeButton("Закрыть", null)
+                .show()
+        } catch (e: Exception) {
+            log("Ошибка записи в Документы: ${e.message}")
+            Toast.makeText(this, "Ошибка сохранения: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
         
     private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
         if (received.size <= sent.size) return byteArrayOf()
