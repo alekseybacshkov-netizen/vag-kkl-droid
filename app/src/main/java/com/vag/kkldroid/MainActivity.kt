@@ -65,6 +65,15 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var screenDtcOverlay: LinearLayout
     private lateinit var screenLiveOverlay: LinearLayout
+    private lateinit var screenLoggerOverlay: LinearLayout
+    private val selectedLogGroups = mutableListOf(1, 115, 20)
+    private var isMultiLogging = false
+    private var multiLogJob: Job? = null
+    private val multiCsvRows = mutableListOf<String>()
+    private lateinit var loggerQueueContainer: LinearLayout
+    private lateinit var tvLoggerLivePreview: TextView
+    private lateinit var btnMultiLogToggle: Button
+    
 
     private lateinit var dtcListContainer: LinearLayout
     private lateinit var tvDtcSummary: TextView
@@ -882,11 +891,120 @@ class MainActivity : AppCompatActivity() {
         }
         extraToolsRow.addView(btnGroupCatalog, LinearLayout.LayoutParams(0, dp(46), 1f).apply { rightMargin = dp(8) })
         extraToolsRow.addView(btnOutputTests, LinearLayout.LayoutParams(0, dp(46), 1.3f))
-        liveContent.addView(extraToolsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(18) })
+        liveContent.addView(extraToolsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+
+        val btnOpenMultiLogger = Button(this).apply {
+            text = "МУЛЬТИ-ЛОГГЕР ГРУПП (CSV)"
+            textSize = 13f
+            setTextColor(Color.parseColor("#3FB950"))
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#161B22", "#2EA043", 12f)
+            setOnClickListener {
+                refreshLoggerQueueUi()
+                screenLoggerOverlay.visibility = View.VISIBLE
+            }
+        }
+        liveContent.addView(btnOpenMultiLogger, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(18) })
 
         val liveScroll = ScrollView(this).apply { addView(liveContent) }
         screenLiveOverlay.addView(liveScroll, LinearLayout.LayoutParams(-1, 0, 1f))
         frameRoot.addView(screenLiveOverlay, FrameLayout.LayoutParams(-1, -1))
+
+        // --- ПОЛНОЭКРАННОЕ ОКНО: МУЛЬТИ-ЛОГГЕР ГРУПП (CSV) ---
+        screenLoggerOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#0D1117"))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            visibility = View.GONE
+            isClickable = true
+        }
+        val logTopBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val btnBackFromLogger = Button(this).apply {
+            text = "← НАЗАД"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            background = makeCardBg("#21262D", "#484F58", 10f)
+            setOnClickListener {
+                if (isMultiLogging) stopAndSaveMultiLog()
+                screenLoggerOverlay.visibility = View.GONE
+            }
+        }
+        val tvLoggerTitle = TextView(this).apply {
+            text = "ЛОГГЕР ГРУПП (CSV -> ДОКУМЕНТЫ)"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        logTopBar.addView(btnBackFromLogger, LinearLayout.LayoutParams(dp(92), dp(36)))
+        logTopBar.addView(tvLoggerTitle, LinearLayout.LayoutParams(0, -2, 1f))
+        screenLoggerOverlay.addView(logTopBar, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        val loggerAddRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val btnAddLogGroup = Button(this).apply {
+            text = "+ ДОБАВИТЬ ГРУППУ"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#1F6FEB", "#388BFD", 10f)
+            setOnClickListener { showAddLogGroupDialog() }
+        }
+        val btnClearLogQueue = Button(this).apply {
+            text = "ОЧИСТИТЬ СПИСОК"
+            textSize = 12f
+            setTextColor(Color.parseColor("#FF7B72"))
+            background = makeCardBg("#21262D", "#DA3633", 10f)
+            setOnClickListener {
+                if (!isMultiLogging) {
+                    selectedLogGroups.clear()
+                    refreshLoggerQueueUi()
+                }
+            }
+        }
+        loggerAddRow.addView(btnAddLogGroup, LinearLayout.LayoutParams(0, dp(42), 1.3f).apply { rightMargin = dp(6) })
+        loggerAddRow.addView(btnClearLogQueue, LinearLayout.LayoutParams(0, dp(42), 1f))
+        screenLoggerOverlay.addView(loggerAddRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+
+        val tvOrderHint = TextView(this).apply {
+            text = "Порядок столбцов в CSV-файле (сверху вниз = слева направо):"
+            textSize = 11f
+            setTextColor(Color.parseColor("#8B949E"))
+            setPadding(dp(2), 0, dp(2), dp(4))
+        }
+        screenLoggerOverlay.addView(tvOrderHint)
+
+        val queueScroll = ScrollView(this)
+        loggerQueueContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        queueScroll.addView(loggerQueueContainer)
+        screenLoggerOverlay.addView(queueScroll, LinearLayout.LayoutParams(-1, 0, 1.1f).apply { bottomMargin = dp(8) })
+
+        tvLoggerLivePreview = TextView(this).apply {
+            text = "Выберите группы и нажмите «НАЧАТЬ ЗАПИСЬ»..."
+            textSize = 11f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#79C0FF"))
+            background = makeCardBg("#090C10", "#21262D", 10f)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            movementMethod = ScrollingMovementMethod()
+        }
+        screenLoggerOverlay.addView(tvLoggerLivePreview, LinearLayout.LayoutParams(-1, 0, 0.9f).apply { bottomMargin = dp(8) })
+
+        btnMultiLogToggle = Button(this).apply {
+            text = "НАЧАТЬ ЗАПИСЬ В ДОКУМЕНТЫ"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setTypeface(null, Typeface.BOLD)
+            background = makeCardBg("#238636", "#2EA043", 12f)
+            setOnClickListener {
+                if (!isMultiLogging) startMultiGroupLogging() else stopAndSaveMultiLog()
+            }
+        }
+        screenLoggerOverlay.addView(btnMultiLogToggle, LinearLayout.LayoutParams(-1, dp(50)))
+        frameRoot.addView(screenLoggerOverlay, FrameLayout.LayoutParams(-1, -1))
+
         
             boostOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1057,6 +1175,13 @@ class MainActivity : AppCompatActivity() {
         activeProtocol = ""
         isBusy.set(false)
         boostOverlay.visibility = View.GONE
+        screenDtcOverlay.visibility = View.GONE
+        screenLiveOverlay.visibility = View.GONE
+        multiLogJob?.cancel()
+        isMultiLogging = false
+        screenLoggerOverlay.visibility = View.GONE
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         try { usbPort?.close() } catch (_: Exception) {}
         usbPort = null
@@ -2244,7 +2369,244 @@ class MainActivity : AppCompatActivity() {
             log("Тест исполнителей завершён.")
         }
     }
-    
+    private fun refreshLoggerQueueUi() {
+        loggerQueueContainer.removeAllViews()
+        val isTcu = (spinnerModule.selectedItemPosition == 1)
+        val presetsSource = if (isTcu) tcu5hp19Presets else awmGroupsPresets
+
+        if (selectedLogGroups.isEmpty()) {
+            val emptyTxt = TextView(this).apply {
+                text = "Список пуст. Нажмите «+ ДОБАВИТЬ ГРУППУ»."
+                textSize = 13f
+                setTextColor(Color.parseColor("#8B949E"))
+                setPadding(dp(8), dp(12), dp(8), dp(12))
+            }
+            loggerQueueContainer.addView(emptyTxt)
+            return
+        }
+
+        selectedLogGroups.forEachIndexed { index, grpNum ->
+            val presetTitle = presetsSource.firstOrNull { it.first == grpNum }?.second
+                ?: "Группа ${grpNum.toString().padStart(3, '0')}"
+
+            val rowCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeCardBg("#161B22", "#30363D", 10f)
+                setPadding(dp(10), dp(6), dp(8), dp(6))
+            }
+
+            val tvTitle = TextView(this).apply {
+                text = "${index + 1}. $presetTitle"
+                textSize = 12f
+                setTextColor(Color.parseColor("#E6EDF3"))
+            }
+
+            val btnUp = Button(this).apply {
+                text = "↑"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                background = makeCardBg("#21262D", "#484F58", 8f)
+                setOnClickListener {
+                    if (!isMultiLogging && index > 0) {
+                        val item = selectedLogGroups.removeAt(index)
+                        selectedLogGroups.add(index - 1, item)
+                        refreshLoggerQueueUi()
+                    }
+                }
+            }
+
+            val btnDown = Button(this).apply {
+                text = "↓"
+                textSize = 13f
+                setTextColor(Color.WHITE)
+                background = makeCardBg("#21262D", "#484F58", 8f)
+                setOnClickListener {
+                    if (!isMultiLogging && index < selectedLogGroups.size - 1) {
+                        val item = selectedLogGroups.removeAt(index)
+                        selectedLogGroups.add(index + 1, item)
+                        refreshLoggerQueueUi()
+                    }
+                }
+            }
+
+            val btnDel = Button(this).apply {
+                text = "✕"
+                textSize = 12f
+                setTextColor(Color.parseColor("#FF7B72"))
+                background = makeCardBg("#21262D", "#DA3633", 8f)
+                setOnClickListener {
+                    if (!isMultiLogging) {
+                        selectedLogGroups.removeAt(index)
+                        refreshLoggerQueueUi()
+                    }
+                }
+            }
+
+            rowCard.addView(tvTitle, LinearLayout.LayoutParams(0, -2, 1f))
+            rowCard.addView(btnUp, LinearLayout.LayoutParams(dp(36), dp(34)).apply { rightMargin = dp(4) })
+            rowCard.addView(btnDown, LinearLayout.LayoutParams(dp(36), dp(34)).apply { rightMargin = dp(4) })
+            rowCard.addView(btnDel, LinearLayout.LayoutParams(dp(36), dp(34)))
+
+            loggerQueueContainer.addView(rowCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
+        }
+    }
+
+    private fun showAddLogGroupDialog() {
+        if (isMultiLogging) return
+        val isTcu = (spinnerModule.selectedItemPosition == 1)
+        val presetsSource = if (isTcu) tcu5hp19Presets else awmGroupsPresets
+
+        val items = mutableListOf(
+            "★ ВЫБРАТЬ ВСЕ ГРУППЫ ИЗ СПИСКА (${presetsSource.size} шт.)",
+            "✎ Ввести любой номер группы вручную (000–255)"
+        )
+        items.addAll(presetsSource.map { it.second })
+
+        AlertDialog.Builder(this)
+            .setTitle("Добавить группу в лог")
+            .setItems(items.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> {
+                        for (p in presetsSource) {
+                            if (!selectedLogGroups.contains(p.first)) selectedLogGroups.add(p.first)
+                        }
+                        refreshLoggerQueueUi()
+                    }
+                    1 -> {
+                        val input = EditText(this).apply {
+                            inputType = InputType.TYPE_CLASS_NUMBER
+                            hint = "Например: 004 или 093"
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Номер группы (0–255)")
+                            .setView(input)
+                            .setPositiveButton("Добавить") { _, _ ->
+                                val num = input.text.toString().toIntOrNull()
+                                if (num != null && num in 0..255) {
+                                    if (!selectedLogGroups.contains(num)) selectedLogGroups.add(num)
+                                    refreshLoggerQueueUi()
+                                }
+                            }
+                            .setNegativeButton("Отмена", null)
+                            .show()
+                    }
+                    else -> {
+                        val chosen = presetsSource[which - 2].first
+                        if (!selectedLogGroups.contains(chosen)) {
+                            selectedLogGroups.add(chosen)
+                            refreshLoggerQueueUi()
+                        } else {
+                            Toast.makeText(this, "Группа уже в списке", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Закрыть", null)
+            .show()
+    }
+
+    private fun startMultiGroupLogging() {
+        if (!isConnectedToEcu) {
+            Toast.makeText(this, "Сначала подключитесь к ЭБУ", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (selectedLogGroups.isEmpty()) {
+            Toast.makeText(this, "Добавьте хотя бы одну группу для записи", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        pollingJob?.cancel()
+        btnPollToggle.text = "СТАРТ ОПРОСА"
+        isMultiLogging = true
+        multiCsvRows.clear()
+
+        val isTcu = (spinnerModule.selectedItemPosition == 1)
+        val presetsSource = if (isTcu) tcu5hp19Presets else awmGroupsPresets
+
+        val headerCols = mutableListOf("Время (сек)")
+        for (g in selectedLogGroups) {
+            val gStr = g.toString().padStart(3, '0')
+            val lbls = presetsSource.firstOrNull { it.first == g }?.third
+                ?: listOf("Окно 1", "Окно 2", "Окно 3", "Окно 4")
+            for (w in 0..3) {
+                headerCols.add("[$gStr] ${lbls[w]}")
+            }
+        }
+        multiCsvRows.add(headerCols.joinToString(";"))
+
+        btnMultiLogToggle.text = "СТОП И СОХРАНИТЬ (0 строк)"
+        btnMultiLogToggle.background = makeCardBg("#B62324", "#FF7B72", 12f)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val groupsSnapshot = selectedLogGroups.toList()
+        val tStart = System.currentTimeMillis()
+
+        multiLogJob = scope.launch(Dispatchers.IO) {
+            while (isActive && isMultiLogging && isConnectedToEcu) {
+                val sec = String.format(Locale.US, "%.2f", (System.currentTimeMillis() - tStart) / 1000.0)
+                val rowCols = mutableListOf(sec)
+                val previewLines = StringBuilder("Время: ${sec}с | Строк: ${multiCsvRows.size}\n")
+
+                for (g in groupsSnapshot) {
+                    if (!isMultiLogging) break
+                    val vals = readSingleGroupValues(g)
+                    rowCols.addAll(vals)
+                    previewLines.appendLine("Гр.${g.toString().padStart(3, '0')}: ${vals[0]} | ${vals[1]} | ${vals[2]} | ${vals[3]}")
+                }
+
+                if (isMultiLogging) {
+                    multiCsvRows.add(rowCols.joinToString(";"))
+                    val count = multiCsvRows.size - 1
+                    withContext(Dispatchers.Main) {
+                        btnMultiLogToggle.text = "СТОП И СОХРАНИТЬ ($count строк)"
+                        tvLoggerLivePreview.text = previewLines.toString()
+                    }
+                }
+                delay(40)
+            }
+        }
+    }
+
+    private suspend fun readSingleGroupValues(grp: Int): List<String> {
+        var rawTriplets = byteArrayOf()
+        if (activeProtocol == "KWP2000") {
+            val resp = sendKwp2000Payload(byteArrayOf(0x21, grp.toByte()))
+            val idx61 = resp.indexOf(0x61.toByte())
+            if (idx61 != -1 && resp.size > idx61 + 2) {
+                rawTriplets = resp.sliceArray((idx61 + 2) until resp.size)
+            }
+        } else if (activeProtocol == "KWP1281") {
+            val port = usbPort
+            if (port != null) {
+                while (!isBusy.compareAndSet(false, true)) delay(10)
+                try {
+                    sendKwp1281Block(port, 0x29, byteArrayOf(grp.toByte()))
+                    val block = readKwp1281Block(port)
+                    if (block?.first == 0xE7) rawTriplets = block.second
+                } finally {
+                    isBusy.set(false)
+                }
+            }
+        }
+
+        val res = mutableListOf("---", "---", "---", "---")
+        for (i in 0 until 4) {
+            val off = i * 3
+            if (off + 2 < rawTriplets.size) {
+                val f = rawTriplets[off].toInt() and 0xFF
+                val a = rawTriplets[off + 1].toInt() and 0xFF
+                val b = rawTriplets[off + 2].toInt() and 0xFF
+                res[i] = decodeVagFormula(f, a, b).first
+            }
+        }
+        return res
+    }
+
+    private fun stopAndSaveMultiLog() {
+        isMultiLogging = false
+        multiLogJob?.cancel()
+        
     private fun stripEcho(sent: ByteArray, received: ByteArray): ByteArray {
         if (received.size <= sent.size) return byteArrayOf()
         for (i in sent.indices) if (sent[i] != received[i]) return received
