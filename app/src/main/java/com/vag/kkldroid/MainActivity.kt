@@ -1246,7 +1246,6 @@ class MainActivity : AppCompatActivity() {
                 btIn = sock.inputStream
                 btOut = sock.outputStream
 
-                    val initCmds = listOf(
                 sendElmAtCommand("ATZ", 1200)
                 sendElmAtCommand("ATE0", 400)
                 sendElmAtCommand("ATL0", 400)
@@ -1257,8 +1256,6 @@ class MainActivity : AppCompatActivity() {
                 sendElmAtCommand("ATST64", 400)      // Увеличиваем ожидание ответа ЭБУ до 400 мс
                 sendElmAtCommand("ATSH8110F1", 400)
                 sendElmAtCommand("ATWM8110F13E", 400)
-
-                )
 
                 val initTest = sendElmAtCommand("81", 1200)
                 log("ELM KWP Start RX: $initTest")
