@@ -1246,17 +1246,19 @@ class MainActivity : AppCompatActivity() {
                 btIn = sock.inputStream
                 btOut = sock.outputStream
 
-                val ati = sendElmAtCommand("ATZ", 900)
-                log("ELM Reset: $ati")
-                sendElmAtCommand("ATE0", 200)
-                sendElmAtCommand("ATL0", 200)
-                sendElmAtCommand("ATS1", 200)
-                sendElmAtCommand("ATH1", 200)
-                sendElmAtCommand("ATAL", 200)
-                sendElmAtCommand("ATIIA 01", 200)
-                sendElmAtCommand("ATSH 81 10 F1", 200)
-                sendElmAtCommand("ATWM 81 10 F1 3E", 200)
-                sendElmAtCommand("ATSP5", 300)
+                    val initCmds = listOf(
+                sendElmRaw("ATZ", 1200)
+                sendElmRaw("ATE0", 400)
+                sendElmRaw("ATL0", 400)
+                sendElmRaw("ATS0", 400)
+                sendElmRaw("ATH0", 400)
+                sendElmRaw("ATSP5", 500)
+                sendElmRaw("ATAT0", 400)       // Отключаем обрыв приёма при паузах ЭБУ
+                sendElmRaw("ATST64", 400)      // Увеличиваем ожидание ответа ЭБУ до 400 мс
+                sendElmRaw("ATSH8110F1", 400)
+                sendElmRaw("ATWM8110F13E", 400)
+
+                )
 
                 val initTest = sendElmAtCommand("81", 1200)
                 log("ELM KWP Start RX: $initTest")
@@ -1651,27 +1653,24 @@ class MainActivity : AppCompatActivity() {
     }
     
     private suspend fun sendKwp2000OverElm(payload: ByteArray): ByteArray {
-        while (!isBusy.compareAndSet(false, true)) delay(10)
-        return try {
-            val fmtByte = (0x80 or payload.size).toByte()
-            sendElmAtCommand("ATSH %02X 10 F1".format(fmtByte), 80)
-            val hexCmd = payload.joinToString(" ") { "%02X".format(it) }
-            val rawResp = sendElmAtCommand(hexCmd, 550)
+        val hexCmd = payload.joinToString("") { "%02X".format(it) }
+        var raw = sendElmRaw(hexCmd, 900)
+        var parsed = parseElmHexBytes(raw)
 
-            val bytes = mutableListOf<Byte>()
-            val tokens = rawResp.replace("\r", " ").replace("\n", " ").split(" ")
-            for (t in tokens) {
-                val clean = t.trim()
-                if (clean.length == 2 && clean.all { it.isDigit() || it.uppercaseChar() in 'A'..'F' }) {
-                    bytes.add(clean.toInt(16).toByte())
-                }
+        // Если ЭБУ закрыл сессию (NO DATA / BUS ERROR) — мгновенно переподнимаем KWP2000 и повторяем запрос
+        if (parsed.isEmpty() || raw.contains("NO DATA", true) || raw.contains("ERROR", true)) {
+            sendElmRaw("ATPC", 300)
+            delay(50)
+            sendElmRaw("ATSH8110F1", 300)
+            val wake = sendElmRaw("81", 1200)
+            if (wake.contains("C1", true) || wake.contains("50", true)) {
+                sendElmRaw("1089", 600)
+                sendElmRaw("ATWM8110F13E", 300)
+                raw = sendElmRaw(hexCmd, 900)
+                parsed = parseElmHexBytes(raw)
             }
-            bytes.toByteArray()
-        } catch (_: Exception) {
-            byteArrayOf()
-        } finally {
-            isBusy.set(false)
         }
+        return parsed
     }
 
     private suspend fun sendElmAtCommand(cmd: String, timeoutMs: Int): String {
