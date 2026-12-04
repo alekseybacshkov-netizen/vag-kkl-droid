@@ -35,10 +35,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.4'
+      - name: Generate fixed signing key
+        run: |
+          mkdir -p ~/.android
+          rm -f ~/.android/debug.keystore
+          keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=VAG-KKL-Droid,O=Android,C=RU"
 
       - name: Build Debug APK
-        run: gradle assembleDebug
-
+        run: gradle assembleDebug -PversionCode=${{ github.run_number }}
+        
       - name: Publish Release APK
         uses: softprops/action-gh-release@v2
         with:
